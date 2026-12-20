@@ -214,6 +214,7 @@ export function createRpasHttpServer(options = {}) {
   });
 
   let activeKeyPair = options.decisionKeyPair ?? generateDecisionKeyPair();
+  let issuedDecisionSeq = 0;
   const publicKeyRing = new Map([[activeKeyPair.kid, activeKeyPair.publicJwk]]);
   if (Array.isArray(options.extraPublicJwks)) {
     for (const rawJwk of options.extraPublicJwks) {
@@ -418,6 +419,8 @@ export function createRpasHttpServer(options = {}) {
           subject: verifiedSubject,
           policyFixture: serverPolicy,
         });
+        issuedDecisionSeq += 1;
+        decision.decisionId = `${decision.decisionId}-r${issuedDecisionSeq}`;
         assertValid(validateDecision, "AuthorizationDecision", decision);
         const decisionToken = signDecisionToken(decision, activeKeyPair);
         sendJson(res, 200, { decision, decisionToken });
@@ -469,8 +472,7 @@ const isEntrypoint =
   process.argv[1] && path.resolve(process.argv[1]) === __filename;
 
 if (isEntrypoint) {
-  const runtimeEnv = options.nodeEnv ?? process.env.NODE_ENV;
-  const isProduction = runtimeEnv === "production";
+  const isProduction = process.env.NODE_ENV === "production";
   const allowDevSession =
     !isProduction &&
     (process.env.AXR_ALLOW_DEV_SESSION === "1" ||

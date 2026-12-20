@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import type { SupportedProviderId } from "./catalog/providerManifests";
 import { ProviderSurfaceRenderer } from "./adapters/ProviderSurfaceRenderer";
 import {
   HttpRpasTransport,
@@ -22,13 +23,16 @@ interface DevSessionLookup {
 }
 
 async function fetchDevSessionToken(
-  scenarioId: ScenarioId
+  scenarioId: ScenarioId,
+  promptProviderId?: SupportedProviderId
 ): Promise<DevSessionLookup> {
   try {
     const res = await fetch("http://127.0.0.1:4180/v1/auth/dev-session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject: getScenarioSubject(scenarioId) }),
+      body: JSON.stringify({
+        subject: getScenarioSubject(scenarioId, promptProviderId),
+      }),
     });
     if (!res.ok) {
       let detail = "";
@@ -89,6 +93,12 @@ export const App: React.FC = () => {
     setActionBanner(null);
 
     const run = async () => {
+      const promptProviderId: SupportedProviderId =
+        /\b(audit|ledger|inspect|history|trail)\b/i.test(rawPrompt)
+          ? "mui"
+          : /\b(draft|note|capture|comment)\b/i.test(rawPrompt)
+            ? "radix-ui"
+            : "fluent-ui";
       let client: RpasBoundaryClient;
       let nextAuthFailure: string | null = null;
       if (boundaryMode === "http-local") {
@@ -97,7 +107,10 @@ export const App: React.FC = () => {
         if (providedBearer) {
           sessionToken = providedBearer;
         } else {
-          const lookup = await fetchDevSessionToken(scenarioId);
+          const lookup = await fetchDevSessionToken(
+            scenarioId,
+            promptProviderId
+          );
           sessionToken = lookup.sessionToken;
           if (!sessionToken) {
             nextAuthFailure =
@@ -128,13 +141,7 @@ export const App: React.FC = () => {
         recollectedExpiredContext,
         rpasClient: client,
         rawPrompt,
-        promptProviderId: /\b(audit|ledger|inspect|history|trail)\b/i.test(
-          rawPrompt
-        )
-          ? "mui"
-          : /\b(draft|note|capture|comment)\b/i.test(rawPrompt)
-            ? "radix-ui"
-            : "fluent-ui",
+        promptProviderId,
       });
       if (!cancelled) {
         setResult(nextResult);

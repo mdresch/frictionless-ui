@@ -73,7 +73,10 @@ export const SCENARIO_LABELS: Array<{ id: ScenarioId; label: string }> = [
 
 const BASE_NOW = "2026-12-20T18:00:00Z";
 
-export function getScenarioSubject(id: ScenarioId): {
+export function getScenarioSubject(
+  id: ScenarioId,
+  promptProviderId?: SupportedProviderId
+): {
   subjectId: string;
   subjectType: "human" | "service" | "delegated_agent";
   assuranceLevel: "low" | "medium" | "high";
@@ -88,6 +91,15 @@ export function getScenarioSubject(id: ScenarioId): {
     case "mui-audit-ledger-allow":
       return {
         subjectId: "user:auditor-201",
+        subjectType: "human",
+        assuranceLevel: "high",
+      };
+    case "probabilistic-prompt-intake":
+      return {
+        subjectId:
+          promptProviderId === "mui"
+            ? "user:auditor-201"
+            : "user:finance-reviewer-104",
         subjectType: "human",
         assuranceLevel: "high",
       };
