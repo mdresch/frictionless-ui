@@ -39,6 +39,7 @@ Intent Resolution
 | [examples/](examples/) | Valid and intentionally invalid reference payloads | Contract verification |
 | [poc/axr-poc-001/README.md](poc/axr-poc-001/README.md) | `AXR-POC-001`: React + Vite + Vitest reference runtime & Radix/MUI/Fluent UI adapters | Reference POC |
 | [docs/releases/v0.1-axr-poc-001.md](docs/releases/v0.1-axr-poc-001.md) | `v0.1` release handoff notes, verification counts, and known POC boundaries | Release `v0.1` |
+| [docs/releases/v0.2-rpas-boundary-and-splitting.md](docs/releases/v0.2-rpas-boundary-and-splitting.md) | `v0.2` handoff notes, HTTP RPAS boundary, split chunk metrics, and ADR promotion audit | Release `v0.2` |
 | [scripts/validate_repo.py](scripts/validate_repo.py) | Automated validator for schemas, examples, and documentation links | Tooling |
 
 ## Validating Contracts & Schemas
