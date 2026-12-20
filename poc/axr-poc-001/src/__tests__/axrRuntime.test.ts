@@ -225,6 +225,50 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
         res.activeSnapshot.decision,
         tamperedEvidence
       )
-    ).toThrow(ContractValidationError);
+    ).toThrow(/OutcomeEvidence decisionId mismatch/);
+
+    const mismatchedDecisionCorr = structuredClone(res.activeSnapshot.decision);
+    mismatchedDecisionCorr.correlationId = "corr-other";
+    expect(() =>
+      verifyRunCorrelation(
+        res.activeSnapshot.experience,
+        mismatchedDecisionCorr,
+        res.activeSnapshot.outcomeEvidence
+      )
+    ).toThrow(/AuthorizationDecision correlationId mismatch/);
+
+    const mismatchedDecisionExp = structuredClone(res.activeSnapshot.decision);
+    mismatchedDecisionExp.experienceId = "exp-other";
+    expect(() =>
+      verifyRunCorrelation(
+        res.activeSnapshot.experience,
+        mismatchedDecisionExp,
+        res.activeSnapshot.outcomeEvidence
+      )
+    ).toThrow(/AuthorizationDecision experienceId mismatch/);
+
+    const mismatchedEvidenceCorr = structuredClone(
+      res.activeSnapshot.outcomeEvidence
+    );
+    mismatchedEvidenceCorr.correlationId = "corr-other";
+    expect(() =>
+      verifyRunCorrelation(
+        res.activeSnapshot.experience,
+        res.activeSnapshot.decision,
+        mismatchedEvidenceCorr
+      )
+    ).toThrow(/OutcomeEvidence correlationId mismatch/);
+
+    const mismatchedEvidenceExp = structuredClone(
+      res.activeSnapshot.outcomeEvidence
+    );
+    mismatchedEvidenceExp.experienceId = "exp-other";
+    expect(() =>
+      verifyRunCorrelation(
+        res.activeSnapshot.experience,
+        res.activeSnapshot.decision,
+        mismatchedEvidenceExp
+      )
+    ).toThrow(/OutcomeEvidence experienceId mismatch/);
   });
 });

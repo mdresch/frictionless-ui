@@ -8,6 +8,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   ThemeProvider,
@@ -76,24 +77,26 @@ export const MuiAdapter: React.FC<ProviderRenderProps> = ({
               size="small"
             />
           </Box>
-          <Table size="small" aria-label="Redacted Audit Entries">
-            <TableHead>
-              <TableRow>
-                <TableCell>Correlation ID</TableCell>
-                <TableCell>Stage</TableCell>
-                <TableCell>Decision Ref</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              <TableRow>
-                <TableCell>{experience.correlationId}</TableCell>
-                <TableCell>{experience.currentStage}</TableCell>
-                <TableCell>
-                  {experience.authorizationDecisionRef ?? "none"}
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
+          <TableContainer sx={{ overflowX: "auto" }}>
+            <Table size="small" aria-label="Redacted Audit Entries">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Correlation ID</TableCell>
+                  <TableCell>Stage</TableCell>
+                  <TableCell>Decision Ref</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                <TableRow>
+                  <TableCell>{experience.correlationId}</TableCell>
+                  <TableCell>{experience.currentStage}</TableCell>
+                  <TableCell>
+                    {experience.authorizationDecisionRef ?? "none"}
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </TableContainer>
           <Box sx={{ mt: 1.5 }}>
             <Button variant="contained" size="small" onClick={onPrimaryAction}>
               Verify Audit Trail
