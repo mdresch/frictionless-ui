@@ -41,6 +41,7 @@ Intent Resolution
 | [docs/releases/v0.1-axr-poc-001.md](docs/releases/v0.1-axr-poc-001.md) | `v0.1` release handoff notes, verification counts, and known POC boundaries | Release `v0.1` |
 | [docs/releases/v0.2-rpas-boundary-and-splitting.md](docs/releases/v0.2-rpas-boundary-and-splitting.md) | `v0.2` handoff notes, HTTP RPAS boundary, split chunk metrics, and ADR promotion audit | Release `v0.2` |
 | [docs/releases/v0.3-ratified-architecture.md](docs/releases/v0.3-ratified-architecture.md) | `v0.3` handoff notes closing Gates 1–3 and promoting `FUI-ADR-001` & `FUI-ADR-002` to `Accepted` | Release `v0.3` |
+| [docs/releases/v0.4-production-hardening.md](docs/releases/v0.4-production-hardening.md) | `v0.4` hardening notes: Ed25519/JWKS decision signing, OIDC/JWKS session auth, and async Stage 1 classifier boundary | Release `v0.4` |
 | [scripts/validate_repo.py](scripts/validate_repo.py) | Automated validator for schemas, examples, and documentation links | Tooling |
 
 ## Validating Contracts & Schemas
