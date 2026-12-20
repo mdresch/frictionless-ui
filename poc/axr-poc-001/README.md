@@ -1,27 +1,43 @@
 # AXR-POC-001: Reference Runtime & Provider Adapters
 
-Interactive React + Vite + TypeScript reference implementation demonstrating **AXR** (7-stage runtime composition across `Radix UI`, `MUI`, and `Fluent UI`) governed by **RPAS** (`AXR-CONTRACT-001 v0.2` and `AXR-CONTRACT-002`).
+Interactive React + Vite + TypeScript reference implementation demonstrating **AXR** (7-stage runtime composition across `Radix UI`, `MUI`, and `Fluent UI`) governed by **RPAS** (`AXR-CONTRACT-001 v0.2` and `AXR-CONTRACT-002`) through [`v0.4`](../../docs/releases/v0.4-production-hardening.md).
 
 ## Key Capabilities
 
-- **Generated Types + Ajv Runtime Enforcement:** TypeScript interfaces in `src/generated/contracts.ts` are generated directly from [`../../schemas/`](../../schemas/README.md) via `npm run codegen`, paired with Ajv Draft 2020-12 and cross-field semantic validators in [`src/contracts/validators.ts`](src/contracts/validators.ts).
+- **Generated Types + Ajv Runtime Enforcement:** TypeScript interfaces in `src/generated/contracts.ts` are generated directly from [`../../schemas/`](../../schemas/README.md) via `npm run codegen`, paired with Ajv Draft 2020-12 and cross-field semantic validators (including canonical `OutcomeEvidence.evidenceDigest` SHA-256 verification) in [`src/contracts/validators.ts`](src/contracts/validators.ts) and [`src/runtime/outcomeDigest.ts`](src/runtime/outcomeDigest.ts).
+- **Pluggable Probabilistic Stage 1 Intake Boundary (`v0.3`–`v0.4`):** [`src/runtime/intentIntake.ts`](src/runtime/intentIntake.ts) defines the async `Stage1IntentClassifier` interface (`AbortController` timeouts) alongside the default `RegexStage1Classifier` fixture, failing Stage 1 closed (`blocked_fail_closed`) on injected authority keys, `"deterministic"` claims, unlisted capabilities, prompt/action bypass phrasing, low confidence, timeouts, or runtime errors without silent regex fallback.
 - **Shared Normalized Capability Catalog:** Providers share canonical capability IDs (`cap.intent.input.dialog`, `cap.governance.exception-review`, `cap.audit.trail`, `cap.fallback.accessible`). Missing slots fail closed to the provider's accessible fallback.
-- **Out-of-Process RPAS & Downstream Boundaries (`v0.2` → `v0.3` Gates 1–2):** [`server/rpasServer.mjs`](server/rpasServer.mjs) enforces HMAC-SHA256 Bearer session verification ([`server/cryptoTokens.mjs`](server/cryptoTokens.mjs)), Ajv validation across all endpoints including `/v1/rpas/context-exposure`, server-side policy evaluation, and signed `decisionToken` issuance; [`server/downstreamServer.mjs`](server/downstreamServer.mjs) enforces `decisionToken` signature and single-use `decisionId` replay protection before mutating ledger state.
+- **Out-of-Process RPAS & Downstream Boundaries (`v0.4` Asymmetric Trust):**
+  - [`server/rpasServer.mjs`](server/rpasServer.mjs) validates Bearer sessions via pinned `EdDSA` (`OKP`) / `RS256` (`RSA`) **OIDC/JWKS** ([`createOidcSessionVerifier`](server/cryptoTokens.mjs)) with `iss`/`aud`/`nbf`/`exp` clock-skew bounds and conservative `acr`/`amr` → `assuranceLevel` mapping, signs `AuthorizationDecision` `decisionToken`s using per-instance **Ed25519 (`EdDSA`)** keys, and serves public keys on `GET /.well-known/jwks.json`.
+  - `/v1/auth/dev-session` fails closed (`403`) by default and in `NODE_ENV=production`; local development minting requires opting in via `npm run rpas:server:dev` (`--allow-dev-session` or `AXR_ALLOW_DEV_SESSION=1` outside production) or pasting a verified OIDC token into `#oidc-bearer-token-input` in HTTP mode.
+  - [`server/downstreamServer.mjs`](server/downstreamServer.mjs) holds **zero shared secrets** or imports from `rpasServer.mjs`; it verifies `decisionToken`s strictly via `RPAS_JWKS_URL` (`GET /.well-known/jwks.json`), enforces single-use `decisionId` replay protection, and returns dynamically computed canonical SHA-256 `evidenceDigest`s.
 - **Persistent `durableStateRef` Checkpoints:** [`server/durableCheckpointStore.mjs`](server/durableCheckpointStore.mjs) persists sanitized `ContinuityHandoff` checkpoints to an append-only JSONL file (`.axr-runtime/checkpoints.jsonl`, gitignored) with monotonic `checkpointSequence` and zero persisted authorization grants, paired with [`src/runtime/durableStore.ts`](src/runtime/durableStore.ts).
 - **Eager Fallback & Lazy Provider Splitting:** [`src/adapters/EagerAccessibleFallback.tsx`](src/adapters/EagerAccessibleFallback.tsx) renders fail-closed states synchronously, while [`src/adapters/ProviderSurfaceRenderer.tsx`](src/adapters/ProviderSurfaceRenderer.tsx) lazy-loads Radix, MUI, and Fluent UI chunks.
-- **Continuous RPAS Boundary Governance:** Context exposure (Stage 2), capability visibility (Stage 3), governance verdicts (Stage 5), independent execution verification (Stage 6), and separated completion vs. business outcome evidence (Stage 7).
-- **Durable Continuity (`AXR-CONTRACT-002`):** Supports `radix-ui` → `fluent-ui` swaps, `approve` → `read` scope reduction, and `expired_requires_recollection` Stage 2 rollback without inherited RPAS permissions.
+- **Continuous RPAS Boundary Governance & Continuity:** Context exposure (Stage 2), capability visibility (Stage 3), governance verdicts (Stage 5), independent execution verification (Stage 6), Stage 7 business outcome digests, and `AXR-CONTRACT-002` swaps without inherited permissions.
 
-## Commands
+## Commands & Environment Configuration
 
 ```bash
 npm install
-npm run rpas:server       # Start HTTP RPAS boundary on http://127.0.0.1:4180
-npm run downstream:server # Start downstream mutating finance API on http://127.0.0.1:4181
-npm run dev               # Start Vite UI (select "HTTP RPAS" in the UI to call both servers)
-npm run codegen       # Regenerate TypeScript interfaces from schemas/
-npm run codegen:check # Verify generated types match schemas/
+
+# Hardened RPAS server on http://127.0.0.1:4180 (/v1/auth/dev-session returns 403 fail-closed;
+# configure OIDC_ISSUER, OIDC_AUDIENCE, and OIDC_JWKS_URL for external OIDC JWT verification)
+npm run rpas:server
+
+# Explicit non-production dev RPAS server (enables POST /v1/auth/dev-session via --allow-dev-session)
+npm run rpas:server:dev
+
+# Downstream mutating finance API on http://127.0.0.1:4181
+# (defaults RPAS_JWKS_URL to http://127.0.0.1:4180/.well-known/jwks.json)
+npm run downstream:server
+
+npm run dev               # Start Vite UI (HTTP mode supports #oidc-bearer-token-input or dev opt-in)
+npm run codegen           # Regenerate TypeScript interfaces from schemas/
+npm run codegen:check     # Verify generated types match schemas/
 npm run typecheck
 npm test
 npm run build
 ```
+
+> [!NOTE]
+> Running `npm run rpas:server` without `OIDC_*` configuration or `--allow-dev-session` (`npm run rpas:server:dev`) intentionally causes `"HTTP RPAS (127.0.0.1:4180)"` in the UI to receive `403` on `/v1/auth/dev-session` and stay in an explicit unauthenticated fail-closed fallback state (`role="alert"`) rather than reverting to in-process mode.
