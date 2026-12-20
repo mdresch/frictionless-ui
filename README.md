@@ -42,6 +42,7 @@ Intent Resolution
 | [docs/releases/v0.2-rpas-boundary-and-splitting.md](docs/releases/v0.2-rpas-boundary-and-splitting.md) | `v0.2` handoff notes, HTTP RPAS boundary, split chunk metrics, and ADR promotion audit | Release `v0.2` |
 | [docs/releases/v0.3-ratified-architecture.md](docs/releases/v0.3-ratified-architecture.md) | `v0.3` handoff notes closing Gates 1–3 and promoting `FUI-ADR-001` & `FUI-ADR-002` to `Accepted` | Release `v0.3` |
 | [docs/releases/v0.4-production-hardening.md](docs/releases/v0.4-production-hardening.md) | `v0.4` hardening notes: Ed25519/JWKS decision signing, OIDC/JWKS session auth, and async Stage 1 classifier boundary | Release `v0.4` |
+| [docs/releases/v0.5-production-wiring.md](docs/releases/v0.5-production-wiring.md) | `v0.5` wiring notes: `node:sqlite` / Postgres / Redis durable & replay stores, HTTP Stage 1 classifier adapter, and OIDC discovery | Release `v0.5` |
 | [scripts/validate_repo.py](scripts/validate_repo.py) | Automated validator for schemas, examples, and documentation links | Tooling |
 
 ## Validating Contracts & Schemas
