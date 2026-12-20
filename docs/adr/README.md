@@ -10,7 +10,7 @@ This directory captures the architectural decisions and formal reviews shaping *
 | 2 | [AXR-CONTRACT-001](../contracts/AXR-CONTRACT-001.md) | Component Provider Contract (`v0.1` → `v0.2`) | Specification | [schemas/axr-contract-001](../../schemas/README.md#axr-contract-001-v02) |
 | 3 | [FUI-ADR-002](FUI-ADR-002-continuous-fail-closed-governance.md) | Fail-Closed Governance and Authorization Boundary | Proposed | [AXR-CONTRACT-001](../contracts/AXR-CONTRACT-001.md), [AXR-CONTRACT-002](../contracts/AXR-CONTRACT-002.md) |
 | 4 | [AXR-CONTRACT-002](../contracts/AXR-CONTRACT-002.md) | Experience State and Continuity | Specification | [schemas/axr-contract-002](../../schemas/README.md#axr-contract-002-v01) |
-| 5 | `AXR-POC-001` | Reference implementation (`Radix` primitives + `MUI` & `Fluent UI` adapters) | Planned | See [AXR Overview](../architecture/axr-overview.md#5-recommended-evolution-sequence) |
+| 5 | [AXR-POC-001](../../poc/axr-poc-001/README.md) | Reference implementation (`Radix` primitives + `MUI` & `Fluent UI` adapters) | Implemented | [AXR Overview](../architecture/axr-overview.md#5-recommended-evolution-sequence) |
 
 ## Lifecycle Statuses
 

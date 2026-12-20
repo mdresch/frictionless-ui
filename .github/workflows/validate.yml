@@ -26,3 +26,20 @@ jobs:
 
       - name: Run contract guard and validator unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: poc/axr-poc-001/package-lock.json
+
+      - name: Install AXR-POC-001 dependencies
+        run: npm --prefix poc/axr-poc-001 ci
+
+      - name: Verify schema-generated TypeScript types, typecheck, tests, and build
+        run: |
+          npm --prefix poc/axr-poc-001 run codegen:check
+          npm --prefix poc/axr-poc-001 run typecheck
+          npm --prefix poc/axr-poc-001 test
+          npm --prefix poc/axr-poc-001 run build

@@ -37,6 +37,7 @@ Intent Resolution
 | [AXR-CONTRACT-002](docs/contracts/AXR-CONTRACT-002.md) | Experience State and Continuity (`ContinuityHandoff`) | Specification |
 | [schemas/README.md](schemas/README.md) | Draft 2020-12 JSON Schemas enforcing contract invariants | Validation schemas |
 | [examples/](examples/) | Valid and intentionally invalid reference payloads | Contract verification |
+| [poc/axr-poc-001/README.md](poc/axr-poc-001/README.md) | `AXR-POC-001`: React + Vite + Vitest reference runtime & Radix/MUI/Fluent UI adapters | Reference POC |
 | [scripts/validate_repo.py](scripts/validate_repo.py) | Automated validator for schemas, examples, and documentation links | Tooling |
 
 ## Validating Contracts & Schemas

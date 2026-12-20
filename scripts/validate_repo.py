@@ -255,6 +255,7 @@ def validate_markdown_links() -> None:
         ROOT / "README.md",
         *sorted((ROOT / "docs").rglob("*.md")),
         ROOT / "schemas" / "README.md",
+        ROOT / "poc" / "axr-poc-001" / "README.md",
     ]
     anchor_cache: dict[Path, set[str]] = {}
 

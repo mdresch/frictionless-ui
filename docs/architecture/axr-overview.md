@@ -90,4 +90,4 @@ These invariants are reinforced by:
 2. **AXR-CONTRACT-001:** Component Provider Contract (`v0.1` six-part capability specification → `v0.2` four-object isolation).
 3. **FUI-ADR-002:** Fail-Closed Governance and Authorization Boundary.
 4. **AXR-CONTRACT-002:** Experience State and Continuity.
-5. **AXR-POC-001:** Reference implementation using `Radix` primitives with `MUI` and `Fluent UI` provider adapters.
+5. **[AXR-POC-001](../../poc/axr-poc-001/README.md):** Reference implementation using `Radix` primitives with `MUI` and `Fluent UI` provider adapters.
