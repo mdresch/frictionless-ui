@@ -8,6 +8,10 @@ import {
   createJwksDecisionVerifier,
 } from "./cryptoTokens.mjs";
 import {
+  ReplayDetectedError,
+  createSqliteDownstreamStore,
+} from "./downstreamStore.mjs";
+import {
   PayloadTooLargeError,
   assertValid,
   compileRepoSchema,
@@ -29,7 +33,7 @@ const validateDecision = compileRepoSchema(
 /**
  * Independent Downstream Finance/Audit Mutating Boundary.
  * Verifies RPAS Ed25519 decision tokens strictly via public JWKS keys—never shared secrets
- * or imports from the RPAS authority module.
+ * or imports from the RPAS authority module—and enforces atomic replay + ledger persistence.
  */
 export function createDownstreamHttpServer(options = {}) {
   const maxBodyBytes = options.maxBodyBytes ?? 64 * 1024;
@@ -41,17 +45,14 @@ export function createDownstreamHttpServer(options = {}) {
     fetchFn: options.fetchFn,
   });
 
-  const ledgerState = {
-    invoice4821: {
-      invoiceId: "4821",
-      status: options.erpHoldActive ? "erp_hold" : "pending_exception",
-      erpHoldActive: Boolean(options.erpHoldActive),
-      mutations: [],
-    },
-  };
-  const consumedDecisionIds = new Set();
+  const downstreamStore =
+    options.downstreamStore ??
+    createSqliteDownstreamStore({
+      dbPath: options.dbPath ?? options.sqlitePath ?? ":memory:",
+      erpHoldActive: options.erpHoldActive,
+    });
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     if (handlePreflight(req, res)) {
       return;
     }
@@ -62,7 +63,18 @@ export function createDownstreamHttpServer(options = {}) {
     }
 
     if (req.method === "GET" && req.url === "/v1/invoices/4821") {
-      sendJson(res, 200, ledgerState.invoice4821);
+      try {
+        const invoice = await downstreamStore.getInvoiceState("4821");
+        if (!invoice) {
+          sendJson(res, 404, { error: "Invoice 4821 not found" });
+          return;
+        }
+        sendJson(res, 200, invoice);
+      } catch (err) {
+        sendJson(res, 500, {
+          error: err instanceof Error ? err.message : "Downstream ledger read failed",
+        });
+      }
       return;
     }
 
@@ -119,62 +131,50 @@ export function createDownstreamHttpServer(options = {}) {
           return;
         }
 
-        if (consumedDecisionIds.has(payload.decision.decisionId)) {
-          sendJson(res, 403, {
-            executed: false,
-            reason: `Replay detected: AuthorizationDecision '${payload.decision.decisionId}' was already consumed`,
+        let mutation;
+        try {
+          mutation = await downstreamStore.consumeDecisionAndMutate({
+            decisionId: payload.decision.decisionId,
+            experienceId: payload.experience.experienceId,
+            correlationId: payload.experience.correlationId,
+            invoiceId: "4821",
+            requestedAction: payload.requestedAction,
+            actorId: payload.decision.subject.subjectId,
+            executedAt: payload.nowIso,
           });
-          return;
-        }
-        consumedDecisionIds.add(payload.decision.decisionId);
-
-        const executionRecordId = `exec-rec-${ledgerState.invoice4821.mutations.length + 1}-${Date.parse(payload.nowIso)}`;
-        ledgerState.invoice4821.mutations.push({
-          executionRecordId,
-          decisionId: payload.decision.decisionId,
-          correlationId: payload.experience.correlationId,
-          requestedAction: payload.requestedAction,
-          actorId: payload.decision.subject.subjectId,
-          executedAt: payload.nowIso,
-        });
-
-        let businessOutcomeAchieved = true;
-        let outcomeSummary = `Downstream execution '${payload.requestedAction}' committed.`;
-
-        if (payload.requestedAction === "approve_invoice_variance") {
-          if (ledgerState.invoice4821.erpHoldActive) {
-            ledgerState.invoice4821.status = "erp_hold";
-            businessOutcomeAchieved = false;
-            outcomeSummary =
-              "Approval request committed, but downstream ERP hold kept invoice 4821 in 'erp_hold'.";
-          } else {
-            ledgerState.invoice4821.status = "approved";
-            outcomeSummary = "Invoice 4821 approved and settled in downstream ledger.";
+        } catch (storeErr) {
+          if (storeErr instanceof ReplayDetectedError) {
+            sendJson(res, 403, {
+              executed: false,
+              reason: storeErr.message,
+            });
+            return;
           }
+          throw storeErr;
         }
 
         const attestedArtifact = {
           correlationId: payload.experience.correlationId,
           experienceId: payload.experience.experienceId,
           decisionId: payload.decision.decisionId,
-          executionRecordId,
+          executionRecordId: mutation.executionRecordId,
           requestedAction: payload.requestedAction,
           actorId: payload.decision.subject.subjectId,
           executedAt: payload.nowIso,
-          invoiceStatus: ledgerState.invoice4821.status,
+          invoiceStatus: mutation.invoiceStatus,
           executionCompletionStatus: "completed",
-          businessOutcomeAchieved,
+          businessOutcomeAchieved: mutation.businessOutcomeAchieved,
         };
         const evidenceDigest = computeCanonicalSha256(attestedArtifact);
-        const attestationRef = `urn:fui:attestation:downstream:${executionRecordId}`;
+        const attestationRef = `urn:fui:attestation:downstream:${mutation.executionRecordId}`;
 
         sendJson(res, 200, {
           executed: true,
           executionCompletionStatus: "completed",
-          businessOutcomeAchieved,
-          executionRecordId,
-          invoiceStatus: ledgerState.invoice4821.status,
-          outcomeSummary,
+          businessOutcomeAchieved: mutation.businessOutcomeAchieved,
+          executionRecordId: mutation.executionRecordId,
+          invoiceStatus: mutation.invoiceStatus,
+          outcomeSummary: mutation.outcomeSummary,
           attestationRef,
           attestedArtifact,
           evidenceDigest,
@@ -197,13 +197,23 @@ export function createDownstreamHttpServer(options = {}) {
       });
     }
   });
+
+  server.closeStore = () => downstreamStore.close?.();
+  return server;
 }
 
 export async function startDownstreamServer(options = {}) {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? 0;
   const server = createDownstreamHttpServer(options);
-  return listenHttpServer(server, host, port);
+  const handle = await listenHttpServer(server, host, port);
+  return {
+    ...handle,
+    async close() {
+      await handle.close();
+      await server.closeStore?.();
+    },
+  };
 }
 
 const isEntrypoint =
@@ -215,8 +225,14 @@ if (isEntrypoint) {
   const jwksUrl =
     process.env.RPAS_JWKS_URL ??
     `http://${process.env.RPAS_HOST ?? "127.0.0.1"}:${process.env.RPAS_PORT ?? 4180}/.well-known/jwks.json`;
-  const handle = await startDownstreamServer({ host, port, jwksUrl });
+  const dbPath =
+    process.env.DOWNSTREAM_DB_PATH ??
+    path.resolve(
+      path.dirname(__filename),
+      "../.axr-runtime/downstream-ledger.sqlite"
+    );
+  const handle = await startDownstreamServer({ host, port, jwksUrl, dbPath });
   console.log(
-    `[Downstream] Mutating finance boundary listening at ${handle.url} (JWKS: ${jwksUrl})`
+    `[Downstream] Mutating finance boundary listening at ${handle.url} (JWKS: ${jwksUrl}, ledgerDb: ${dbPath})`
   );
 }

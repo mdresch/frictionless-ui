@@ -1,4 +1,5 @@
 import type { PublicEd25519Jwk } from "./cryptoTokens.mjs";
+import type { AsyncDownstreamStore } from "./downstreamStore.mjs";
 
 export interface DownstreamServerOptions {
   host?: string;
@@ -10,6 +11,9 @@ export interface DownstreamServerOptions {
   jwksTimeoutMs?: number;
   fetchFn?: typeof fetch;
   erpHoldActive?: boolean;
+  dbPath?: string;
+  sqlitePath?: string;
+  downstreamStore?: AsyncDownstreamStore;
 }
 
 export interface DownstreamServerHandle {

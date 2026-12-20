@@ -10,8 +10,8 @@ Interactive React + Vite + TypeScript reference implementation demonstrating **A
 - **Out-of-Process RPAS & Downstream Boundaries (`v0.4` Asymmetric Trust):**
   - [`server/rpasServer.mjs`](server/rpasServer.mjs) validates Bearer sessions via pinned `EdDSA` (`OKP`) / `RS256` (`RSA`) **OIDC/JWKS** ([`createOidcSessionVerifier`](server/cryptoTokens.mjs)) with `iss`/`aud`/`nbf`/`exp` clock-skew bounds and conservative `acr`/`amr` → `assuranceLevel` mapping, signs `AuthorizationDecision` `decisionToken`s using per-instance **Ed25519 (`EdDSA`)** keys, and serves public keys on `GET /.well-known/jwks.json`.
   - `/v1/auth/dev-session` fails closed (`403`) by default and in `NODE_ENV=production`; local development minting requires opting in via `npm run rpas:server:dev` (`--allow-dev-session` or `AXR_ALLOW_DEV_SESSION=1` outside production) or pasting a verified OIDC token into `#oidc-bearer-token-input` in HTTP mode.
-  - [`server/downstreamServer.mjs`](server/downstreamServer.mjs) holds **zero shared secrets** or imports from `rpasServer.mjs`; it verifies `decisionToken`s strictly via `RPAS_JWKS_URL` (`GET /.well-known/jwks.json`), enforces single-use `decisionId` replay protection, and returns dynamically computed canonical SHA-256 `evidenceDigest`s.
-- **Persistent `durableStateRef` Checkpoints:** [`server/durableCheckpointStore.mjs`](server/durableCheckpointStore.mjs) persists sanitized `ContinuityHandoff` checkpoints to an append-only JSONL file (`.axr-runtime/checkpoints.jsonl`, gitignored) with monotonic `checkpointSequence` and zero persisted authorization grants, paired with [`src/runtime/durableStore.ts`](src/runtime/durableStore.ts).
+  - [`server/downstreamServer.mjs`](server/downstreamServer.mjs) holds **zero shared secrets** or imports from `rpasServer.mjs`; it verifies `decisionToken`s strictly via `RPAS_JWKS_URL` (`GET /.well-known/jwks.json`), enforces atomic single-use `decisionId` replay protection and ledger mutation persistence via [`server/downstreamStore.mjs`](server/downstreamStore.mjs) (`node:sqlite` default at `.axr-runtime/downstream-ledger.sqlite`, or pluggable Postgres/Redis adapters), and returns dynamically computed canonical SHA-256 `evidenceDigest`s.
+- **Persistent `durableStateRef` Checkpoints & Managed Replay Store (`v0.5` Step 1):** [`server/durableCheckpointStore.mjs`](server/durableCheckpointStore.mjs) persists sanitized `ContinuityHandoff` checkpoints via an async `CheckpointStore` contract (`node:sqlite` WAL default at `.axr-runtime/rpas-checkpoints.sqlite`, plus `createPgCheckpointStore` / `createRedisCheckpointStore` adapters and JSONL legacy support) with monotonic `checkpointSequence` and zero persisted authorization grants, paired with [`src/runtime/durableStore.ts`](src/runtime/durableStore.ts). [`server/downstreamStore.mjs`](server/downstreamStore.mjs) maintains separate `downstream_consumed_decisions` and `downstream_ledger` persistence across restarts and concurrent instances.
 - **Eager Fallback & Lazy Provider Splitting:** [`src/adapters/EagerAccessibleFallback.tsx`](src/adapters/EagerAccessibleFallback.tsx) renders fail-closed states synchronously, while [`src/adapters/ProviderSurfaceRenderer.tsx`](src/adapters/ProviderSurfaceRenderer.tsx) lazy-loads Radix, MUI, and Fluent UI chunks.
 - **Continuous RPAS Boundary Governance & Continuity:** Context exposure (Stage 2), capability visibility (Stage 3), governance verdicts (Stage 5), independent execution verification (Stage 6), Stage 7 business outcome digests, and `AXR-CONTRACT-002` swaps without inherited permissions.
 
@@ -28,7 +28,8 @@ npm run rpas:server
 npm run rpas:server:dev
 
 # Downstream mutating finance API on http://127.0.0.1:4181
-# (defaults RPAS_JWKS_URL to http://127.0.0.1:4180/.well-known/jwks.json)
+# (defaults RPAS_JWKS_URL to http://127.0.0.1:4180/.well-known/jwks.json
+#  and DOWNSTREAM_DB_PATH to .axr-runtime/downstream-ledger.sqlite)
 npm run downstream:server
 
 npm run dev               # Start Vite UI (HTTP mode supports #oidc-bearer-token-input or dev opt-in)

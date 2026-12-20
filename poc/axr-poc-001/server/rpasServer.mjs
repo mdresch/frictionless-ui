@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -209,11 +210,15 @@ export function createRpasHttpServer(options = {}) {
     allowDevSessionAuth,
     sessionSecret,
   };
-  const checkpointStore = createDurableCheckpointStore({
-    filePath: options.checkpointFilePath ?? null,
-  });
+  const checkpointStore =
+    options.checkpointStore ??
+    createDurableCheckpointStore({
+      dbPath: options.checkpointDbPath ?? null,
+      filePath: options.checkpointFilePath ?? null,
+    });
 
   let activeKeyPair = options.decisionKeyPair ?? generateDecisionKeyPair();
+  const serverInstanceId = crypto.randomBytes(4).toString("hex");
   let issuedDecisionSeq = 0;
   const publicKeyRing = new Map([[activeKeyPair.kid, activeKeyPair.publicJwk]]);
   if (Array.isArray(options.extraPublicJwks)) {
@@ -274,7 +279,7 @@ export function createRpasHttpServer(options = {}) {
         const ref = decodeURIComponent(
           req.url.slice("/v1/axr/checkpoints/".length)
         );
-        const entry = checkpointStore.getCheckpoint(ref);
+        const entry = await checkpointStore.getCheckpoint(ref);
         if (!entry) {
           sendJson(res, 404, { error: `Checkpoint '${ref}' not found` });
           return;
@@ -361,7 +366,7 @@ export function createRpasHttpServer(options = {}) {
       assertNoSubjectSpoof(payload, verifiedSubject);
 
       if (req.url === "/v1/axr/checkpoints") {
-        const saved = checkpointStore.saveCheckpoint(payload);
+        const saved = await checkpointStore.saveCheckpoint(payload);
         sendJson(res, 201, saved);
         return;
       }
@@ -420,7 +425,7 @@ export function createRpasHttpServer(options = {}) {
           policyFixture: serverPolicy,
         });
         issuedDecisionSeq += 1;
-        decision.decisionId = `${decision.decisionId}-r${issuedDecisionSeq}`;
+        decision.decisionId = `${decision.decisionId}-${serverInstanceId}-r${issuedDecisionSeq}`;
         assertValid(validateDecision, "AuthorizationDecision", decision);
         const decisionToken = signDecisionToken(decision, activeKeyPair);
         sendJson(res, 200, { decision, decisionToken });
@@ -453,6 +458,7 @@ export function createRpasHttpServer(options = {}) {
 
   server.rotateDecisionKey = rotateDecisionKey;
   server.getPublicJwks = () => ({ keys: Array.from(publicKeyRing.values()) });
+  server.closeStore = () => checkpointStore.close?.();
   return server;
 }
 
@@ -463,6 +469,10 @@ export async function startRpasServer(options = {}) {
   const handle = await listenHttpServer(server, host, port);
   return {
     ...handle,
+    async close() {
+      await handle.close();
+      await server.closeStore?.();
+    },
     rotateDecisionKey: server.rotateDecisionKey,
     getPublicJwks: server.getPublicJwks,
   };
@@ -490,21 +500,24 @@ if (isEntrypoint) {
       : undefined;
   const port = Number(process.env.RPAS_PORT ?? 4180);
   const host = process.env.RPAS_HOST ?? "127.0.0.1";
-  const checkpointFilePath =
-    process.env.AXR_CHECKPOINT_FILE ??
-    path.resolve(
-      path.dirname(__filename),
-      "../.axr-runtime/checkpoints.jsonl"
-    );
+  const checkpointFilePath = process.env.AXR_CHECKPOINT_FILE;
+  const checkpointDbPath = checkpointFilePath
+    ? null
+    : process.env.AXR_CHECKPOINT_DB ??
+      path.resolve(
+        path.dirname(__filename),
+        "../.axr-runtime/rpas-checkpoints.sqlite"
+      );
   const handle = await startRpasServer({
     host,
     port,
     oidc,
     enableDevSessionEndpoint: allowDevSession,
     allowDevSessionAuth: allowDevSession,
+    checkpointDbPath,
     checkpointFilePath,
   });
   console.log(
-    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (oidc=${Boolean(oidc)}, devSessionEndpoint=${allowDevSession}, checkpoints: ${checkpointFilePath})`
+    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (oidc=${Boolean(oidc)}, devSessionEndpoint=${allowDevSession}, checkpoints: ${checkpointDbPath ?? checkpointFilePath})`
   );
 }

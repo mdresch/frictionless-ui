@@ -10,7 +10,18 @@ import {
   signDecisionToken,
 } from "../../server/cryptoTokens.mjs";
 import { startStaticJwksServer } from "../../server/httpUtils.mjs";
-import { createTempCheckpointFile } from "../../server/durableCheckpointStore.mjs";
+import {
+  createPgCheckpointStore,
+  createRedisCheckpointStore,
+  createTempCheckpointFile,
+  createTempSqlitePath,
+  type PgPoolLike,
+  type RedisClientLike,
+} from "../../server/durableCheckpointStore.mjs";
+import {
+  createPgDownstreamStore,
+  createRedisDownstreamStore,
+} from "../../server/downstreamStore.mjs";
 import {
   startDownstreamServer,
   type DownstreamServerHandle,
@@ -1465,6 +1476,473 @@ describe("AXR-POC-001 v0.4 Step 2: OIDC / JWKS Session Auth & Dev-Session Gating
       await prodRpas.close();
       await devRpas.close();
       await gatedDefault.close();
+    }
+  });
+});
+
+function createInMemoryRedisClient(): RedisClientLike {
+  const kv = new Map<string, string>();
+  const sets = new Map<string, Set<string>>();
+  return {
+    async get(key) {
+      return kv.get(key) ?? null;
+    },
+    async set(key, value, ...args) {
+      if (args.includes("NX") && kv.has(key)) {
+        return null;
+      }
+      kv.set(key, value);
+      return "OK";
+    },
+    async sAdd(key, member) {
+      let s = sets.get(key);
+      if (!s) {
+        s = new Set();
+        sets.set(key, s);
+      }
+      s.add(member);
+      return 1;
+    },
+    async sMembers(key) {
+      return Array.from(sets.get(key) ?? []);
+    },
+    async quit() {},
+  };
+}
+
+function createInMemoryPgPool(): PgPoolLike {
+  const checkpoints = new Map<
+    string,
+    {
+      durable_state_ref: string;
+      checkpoint_sequence: number;
+      handoff_json: string;
+      experience_json: string | null;
+      saved_at: string;
+    }
+  >();
+  const consumed = new Set<string>();
+  const ledger = new Map<
+    string,
+    { invoice_id: string; status: string; erp_hold_active: boolean }
+  >();
+  const mutations: Array<{
+    invoice_id: string;
+    execution_record_id: string;
+    decision_id: string;
+    correlation_id: string;
+    requested_action: string;
+    actor_id: string;
+    executed_at: string;
+  }> = [];
+
+  async function query(sql: string, values: unknown[] = []) {
+    const normalized = sql.trim().replace(/\s+/g, " ");
+    if (
+      normalized.startsWith("CREATE TABLE") ||
+      normalized === "BEGIN" ||
+      normalized === "COMMIT" ||
+      normalized === "ROLLBACK"
+    ) {
+      return { rows: [] };
+    }
+    if (normalized.startsWith("SELECT checkpoint_sequence FROM")) {
+      const row = checkpoints.get(String(values[0]));
+      return {
+        rows: row ? [{ checkpoint_sequence: row.checkpoint_sequence }] : [],
+      };
+    }
+    if (normalized.startsWith("INSERT INTO axr_checkpoints")) {
+      const [ref, seq, handoffJson, expJson, savedAt] = values;
+      checkpoints.set(String(ref), {
+        durable_state_ref: String(ref),
+        checkpoint_sequence: Number(seq),
+        handoff_json: String(handoffJson),
+        experience_json: expJson ? String(expJson) : null,
+        saved_at: String(savedAt),
+      });
+      return { rows: [] };
+    }
+    if (normalized.startsWith("SELECT durable_state_ref, handoff_json")) {
+      const row = checkpoints.get(String(values[0]));
+      return { rows: row ? [row] : [] };
+    }
+    if (normalized.startsWith("SELECT durable_state_ref FROM")) {
+      return {
+        rows: Array.from(checkpoints.values()).map((r) => ({
+          durable_state_ref: r.durable_state_ref,
+        })),
+      };
+    }
+    if (normalized.startsWith("INSERT INTO downstream_ledger (")) {
+      const [invoiceId, status, erpHold] = values;
+      if (!ledger.has(String(invoiceId))) {
+        ledger.set(String(invoiceId), {
+          invoice_id: String(invoiceId),
+          status: String(status),
+          erp_hold_active: Boolean(erpHold),
+        });
+      }
+      return { rows: [] };
+    }
+    if (
+      normalized.startsWith("SELECT invoice_id, status, erp_hold_active FROM")
+    ) {
+      const row = ledger.get(String(values[0]));
+      return { rows: row ? [row] : [] };
+    }
+    if (normalized.startsWith("SELECT status, erp_hold_active FROM")) {
+      const row = ledger.get(String(values[0]));
+      return { rows: row ? [row] : [] };
+    }
+    if (
+      normalized.startsWith(
+        "SELECT execution_record_id, decision_id, correlation_id"
+      )
+    ) {
+      return {
+        rows: mutations.filter((m) => m.invoice_id === String(values[0])),
+      };
+    }
+    if (normalized.startsWith("INSERT INTO downstream_consumed_decisions")) {
+      const decisionId = String(values[0]);
+      if (consumed.has(decisionId)) {
+        return { rows: [] };
+      }
+      consumed.add(decisionId);
+      return { rows: [{ decision_id: decisionId }] };
+    }
+    if (normalized.startsWith("SELECT COUNT(*)::int AS cnt FROM")) {
+      const cnt = mutations.filter(
+        (m) => m.invoice_id === String(values[0])
+      ).length;
+      return { rows: [{ cnt }] };
+    }
+    if (normalized.startsWith("UPDATE downstream_ledger")) {
+      const [status, erpHold, invoiceId] = values;
+      ledger.set(String(invoiceId), {
+        invoice_id: String(invoiceId),
+        status: String(status),
+        erp_hold_active: Boolean(erpHold),
+      });
+      return { rows: [] };
+    }
+    if (normalized.startsWith("INSERT INTO downstream_ledger_mutations")) {
+      const [
+        invoice_id,
+        execution_record_id,
+        decision_id,
+        correlation_id,
+        requested_action,
+        actor_id,
+        executed_at,
+      ] = values;
+      mutations.push({
+        invoice_id: String(invoice_id),
+        execution_record_id: String(execution_record_id),
+        decision_id: String(decision_id),
+        correlation_id: String(correlation_id),
+        requested_action: String(requested_action),
+        actor_id: String(actor_id),
+        executed_at: String(executed_at),
+      });
+      return { rows: [] };
+    }
+    throw new Error(`Unhandled mock PG SQL: ${normalized}`);
+  }
+
+  return {
+    query,
+    async connect() {
+      return { query, release() {} };
+    },
+    async end() {},
+  };
+}
+
+describe("AXR-POC-001 v0.5 Step 1: Managed SQLite & Pluggable Checkpoint/Replay Stores", () => {
+  it("persists SQLite checkpoints & downstream replay/ledger state atomically across multi-instance runs and restarts", async () => {
+    const rpasDb = createTempSqlitePath("rpas-checkpoints.sqlite");
+    const downstreamDb = createTempSqlitePath("downstream-ledger.sqlite");
+    const sharedKeyPair = generateDecisionKeyPair();
+    const token = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      DEV_SESSION_SECRET
+    );
+
+    const rpasA = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      decisionKeyPair: sharedKeyPair,
+      checkpointDbPath: rpasDb.dbPath,
+    });
+    const rpasB = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      decisionKeyPair: sharedKeyPair,
+      checkpointDbPath: rpasDb.dbPath,
+    });
+    const dsA = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      publicJwks: [sharedKeyPair.publicJwk],
+      dbPath: downstreamDb.dbPath,
+    });
+    const dsB = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      publicJwks: [sharedKeyPair.publicJwk],
+      dbPath: downstreamDb.dbPath,
+    });
+
+    let durableStateRef = "";
+    let firstDecisionPayload: Record<string, unknown> | null = null;
+    try {
+      const clientA = new RpasBoundaryClient(
+        new HttpRpasTransport(rpasA.url, { downstreamUrl: dsA.url }),
+        { sessionToken: token }
+      );
+      const run1 = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: clientA,
+      });
+      expect(run1.activeSnapshot.downstreamResult?.executed).toBe(true);
+      expect(run1.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "approved"
+      );
+      firstDecisionPayload = {
+        decision: run1.activeSnapshot.decision,
+        decisionToken: run1.activeSnapshot.decisionToken,
+        experience: run1.activeSnapshot.experience,
+        capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        nowIso: "2026-12-20T18:02:00Z",
+      };
+
+      const handoffSeq2 = run1.handoff!;
+      durableStateRef = handoffSeq2.durableStateRef;
+
+      // Save via instance A, read and verify monotonic sequence enforcement on instance B.
+      const storeClientA = new HttpDurableCheckpointClient(rpasA.url, token);
+      const storeClientB = new HttpDurableCheckpointClient(rpasB.url, token);
+      await storeClientA.saveCheckpoint({
+        handoff: handoffSeq2,
+        experience: run1.activeSnapshot.experience,
+      });
+
+      const readOnB = await storeClientB.loadCheckpoint(durableStateRef);
+      expect(readOnB?.handoff.checkpointSequence).toBe(2);
+      expect(readOnB?.experience?.authorizationDecisionRef).toBeNull();
+
+      await expect(
+        storeClientB.saveCheckpoint({ handoff: handoffSeq2 })
+      ).rejects.toThrow(/HTTP 400/);
+
+      await storeClientB.saveCheckpoint({
+        handoff: { ...handoffSeq2, checkpointSequence: 3 },
+        experience: run1.activeSnapshot.experience,
+      });
+
+      // Instance B sees committed invoice 'approved' + mutations from instance A (Radix + Fluent = 2).
+      const dsBInvoice = await (
+        await fetch(`${dsB.url}/v1/invoices/4821`)
+      ).json();
+      expect(dsBInvoice.status).toBe("approved");
+      expect(dsBInvoice.mutations).toHaveLength(2);
+
+      // Replaying run1's consumed decision against instance B must fail with 403.
+      const crossInstanceReplay = await fetch(
+        `${dsB.url}/v1/downstream/execute`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(firstDecisionPayload),
+        }
+      );
+      expect(crossInstanceReplay.status).toBe(403);
+      const crossReplayBody = (await crossInstanceReplay.json()) as {
+        reason: string;
+      };
+      expect(crossReplayBody.reason).toMatch(/Replay detected/i);
+
+      // Concurrent dual-submit of a fresh RPAS decision across dsA & dsB: exactly one commits.
+      const manifests = getValidatedManifests();
+      const raceRun = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: new RpasBoundaryClient(new HttpRpasTransport(rpasB.url), {
+          sessionToken: token,
+        }),
+      });
+      const racePayload = {
+        decision: raceRun.activeSnapshot.decision,
+        decisionToken: raceRun.activeSnapshot.decisionToken,
+        experience: raceRun.activeSnapshot.experience,
+        capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        nowIso: "2026-12-20T18:02:30Z",
+      };
+      const [resA, resB] = await Promise.all([
+        fetch(`${dsA.url}/v1/downstream/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(racePayload),
+        }),
+        fetch(`${dsB.url}/v1/downstream/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(racePayload),
+        }),
+      ]);
+      expect([resA.status, resB.status].sort()).toEqual([200, 403]);
+      expect(manifests["fluent-ui"].providerId).toBe("fluent-ui");
+    } finally {
+      await rpasA.close();
+      await rpasB.close();
+      await dsA.close();
+      await dsB.close();
+    }
+
+    // Boot fresh restarted instances C from the same SQLite DBs.
+    const rpasC = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      decisionKeyPair: sharedKeyPair,
+      checkpointDbPath: rpasDb.dbPath,
+    });
+    const dsC = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      publicJwks: [sharedKeyPair.publicJwk],
+      dbPath: downstreamDb.dbPath,
+    });
+    try {
+      const storeClientC = new HttpDurableCheckpointClient(rpasC.url, token);
+      const recovered = await storeClientC.loadCheckpoint(durableStateRef);
+      expect(recovered?.handoff.checkpointSequence).toBe(3);
+      expect(recovered?.experience?.authorizationDecisionRef).toBeNull();
+
+      // Restarted downstream C retains 'approved' status and all 3 mutations, and still blocks replay.
+      const invoiceC = await (
+        await fetch(`${dsC.url}/v1/invoices/4821`)
+      ).json();
+      expect(invoiceC.status).toBe("approved");
+      expect(invoiceC.mutations).toHaveLength(3);
+
+      const postRestartReplay = await fetch(
+        `${dsC.url}/v1/downstream/execute`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(firstDecisionPayload),
+        }
+      );
+      expect(postRestartReplay.status).toBe(403);
+      const replayBody = (await postRestartReplay.json()) as {
+        executed: boolean;
+        reason: string;
+      };
+      expect(replayBody.executed).toBe(false);
+      expect(replayBody.reason).toMatch(/Replay detected/i);
+    } finally {
+      await rpasC.close();
+      await dsC.close();
+      rpasDb.cleanup();
+      downstreamDb.cleanup();
+    }
+  });
+
+  it("supports pluggable Postgres and Redis adapters across RPAS checkpoints and downstream replay/ledger", async () => {
+    const pgPool = createInMemoryPgPool();
+    const redisClient = createInMemoryRedisClient();
+    const keyPair = generateDecisionKeyPair();
+    const token = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      DEV_SESSION_SECRET
+    );
+
+    const pgRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      decisionKeyPair: keyPair,
+      checkpointStore: createPgCheckpointStore({ pool: pgPool }),
+    });
+    const pgDs = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      publicJwks: [keyPair.publicJwk],
+      downstreamStore: createPgDownstreamStore({ pool: pgPool }),
+    });
+
+    const redisRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      decisionKeyPair: keyPair,
+      checkpointStore: createRedisCheckpointStore({ client: redisClient }),
+    });
+    const redisDs = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      publicJwks: [keyPair.publicJwk],
+      downstreamStore: createRedisDownstreamStore({ client: redisClient }),
+    });
+
+    try {
+      for (const [rpas, ds] of [
+        [pgRpas, pgDs],
+        [redisRpas, redisDs],
+      ] as const) {
+        const client = new RpasBoundaryClient(
+          new HttpRpasTransport(rpas.url, { downstreamUrl: ds.url }),
+          { sessionToken: token }
+        );
+        const run = await executeScenario("radix-to-fluent-allow", {
+          rpasClient: client,
+        });
+        expect(run.activeSnapshot.downstreamResult?.executed).toBe(true);
+        expect(run.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+          "approved"
+        );
+
+        const cpClient = new HttpDurableCheckpointClient(rpas.url, token);
+        await cpClient.saveCheckpoint({
+          handoff: run.handoff!,
+          experience: run.activeSnapshot.experience,
+        });
+        const loaded = await cpClient.loadCheckpoint(
+          run.handoff!.durableStateRef
+        );
+        expect(loaded?.handoff.checkpointSequence).toBe(2);
+        await expect(
+          cpClient.saveCheckpoint({ handoff: run.handoff! })
+        ).rejects.toThrow(/HTTP 400/);
+
+        const replayRes = await fetch(`${ds.url}/v1/downstream/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            decision: run.activeSnapshot.decision,
+            decisionToken: run.activeSnapshot.decisionToken,
+            experience: run.activeSnapshot.experience,
+            capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+            requestedAction: "approve_invoice_variance",
+            nowIso: "2026-12-20T18:02:00Z",
+          }),
+        });
+        expect(replayRes.status).toBe(403);
+        const replayJson = (await replayRes.json()) as { reason: string };
+        expect(replayJson.reason).toMatch(/Replay detected/i);
+      }
+    } finally {
+      await pgRpas.close();
+      await pgDs.close();
+      await redisRpas.close();
+      await redisDs.close();
     }
   });
 });

@@ -3,6 +3,7 @@ import type {
   OidcSessionVerifierOptions,
   PublicEd25519Jwk,
 } from "./cryptoTokens.mjs";
+import type { AsyncCheckpointStore } from "./durableCheckpointStore.mjs";
 
 export interface RpasServerOptions {
   host?: string;
@@ -23,6 +24,8 @@ export interface RpasServerOptions {
   forceExpiredDecision?: boolean;
   enableDevSessionEndpoint?: boolean;
   checkpointFilePath?: string | null;
+  checkpointDbPath?: string | null;
+  checkpointStore?: AsyncCheckpointStore;
 }
 
 export interface RpasServerHandle {
