@@ -41,6 +41,7 @@ export function createDownstreamHttpServer(options = {}) {
       mutations: [],
     },
   };
+  const consumedDecisionIds = new Set();
 
   return http.createServer(async (req, res) => {
     if (handlePreflight(req, res)) {
@@ -110,6 +111,15 @@ export function createDownstreamHttpServer(options = {}) {
           });
           return;
         }
+
+        if (consumedDecisionIds.has(payload.decision.decisionId)) {
+          sendJson(res, 403, {
+            executed: false,
+            reason: `Replay detected: AuthorizationDecision '${payload.decision.decisionId}' was already consumed`,
+          });
+          return;
+        }
+        consumedDecisionIds.add(payload.decision.decisionId);
 
         const executionRecordId = `exec-rec-${ledgerState.invoice4821.mutations.length + 1}-${Date.parse(payload.nowIso)}`;
         ledgerState.invoice4821.mutations.push({

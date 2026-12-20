@@ -16,4 +16,5 @@ venv/
 # Node / JS
 node_modules/
 dist/
+.axr-runtime/
 npm-debug.log*

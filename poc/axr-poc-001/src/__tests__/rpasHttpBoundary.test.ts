@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { issueSessionToken } from "../../server/cryptoTokens.mjs";
+import { createTempCheckpointFile } from "../../server/durableCheckpointStore.mjs";
 import {
   startDownstreamServer,
   type DownstreamServerHandle,
@@ -11,6 +12,9 @@ import {
   type RpasServerHandle,
 } from "../../server/rpasServer.mjs";
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
+import { getValidatedManifests } from "../catalog/providerManifests";
+import { resumeFromContinuityHandoff } from "../runtime/axrRuntime";
+import { HttpDurableCheckpointClient } from "../runtime/durableStore";
 import {
   HttpRpasTransport,
   RpasBoundaryClient,
@@ -414,5 +418,189 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
     });
     expect(execNonJson.allowed).toBe(false);
     expect(execNonJson.boundaryFailClosed).toBe(true);
+  });
+
+  it("blocks replay of an already-consumed AuthorizationDecision token at downstream boundary", async () => {
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+    try {
+      const client = new RpasBoundaryClient(
+        new HttpRpasTransport(server.url, { downstreamUrl: downstream.url }),
+        { timeoutMs: 3000, sessionToken: highAssuranceToken }
+      );
+      const validRun = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: client,
+      });
+      expect(validRun.activeSnapshot.downstreamResult?.executed).toBe(true);
+
+      const beforeReplay = await (
+        await fetch(`${downstream.url}/v1/invoices/4821`)
+      ).json();
+      expect(beforeReplay.mutations).toHaveLength(2);
+
+      const replayRes = await fetch(`${downstream.url}/v1/downstream/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: validRun.activeSnapshot.decision,
+          decisionToken: validRun.activeSnapshot.decisionToken,
+          experience: validRun.activeSnapshot.experience,
+          capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+          requestedAction: "approve_invoice_variance",
+          nowIso: "2026-12-20T18:01:06Z",
+        }),
+      });
+      expect(replayRes.status).toBe(403);
+      const replayBody = (await replayRes.json()) as {
+        executed: boolean;
+        reason: string;
+      };
+      expect(replayBody.executed).toBe(false);
+      expect(replayBody.reason).toMatch(/Replay detected/i);
+
+      const invoice = await (
+        await fetch(`${downstream.url}/v1/invoices/4821`)
+      ).json();
+      expect(invoice.mutations).toHaveLength(2);
+    } finally {
+      await downstream.close();
+    }
+  });
+
+  it("validates /v1/rpas/context-exposure via Ajv and fails closed on leaked context keys", async () => {
+    const invalidCapRes = await fetch(`${server.url}/v1/rpas/context-exposure`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${highAssuranceToken}`,
+      },
+      body: JSON.stringify({
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        capability: { capabilityId: "invalid-incomplete" },
+        rawContext: { locale: "en-US" },
+      }),
+    });
+    expect(invalidCapRes.status).toBe(400);
+
+    const manifests = getValidatedManifests();
+    const fluentCap = manifests["fluent-ui"].capabilities[0];
+    const client = new RpasBoundaryClient(new HttpRpasTransport(server.url), {
+      sessionToken: highAssuranceToken,
+    });
+    const leakyAttempt = await client.checkContextExposure({
+      subject: {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      capability: fluentCap,
+      rawContext: {
+        locale: "en-US",
+        accessToken: "should-be-blocked-by-response-schema",
+      },
+    });
+    expect(leakyAttempt.boundaryFailClosed).toBe(true);
+    expect(leakyAttempt.clearedContext).toEqual({});
+    expect(leakyAttempt.redactedFields).toEqual(["locale", "accessToken"]);
+  });
+
+  it("persists durableStateRef checkpoints across process restarts without inherited authority", async () => {
+    const tempFile = createTempCheckpointFile();
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+    const server1 = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      checkpointFilePath: tempFile.filePath,
+    });
+
+    let durableStateRef = "";
+    try {
+      const client1 = new RpasBoundaryClient(new HttpRpasTransport(server1.url), {
+        sessionToken: highAssuranceToken,
+      });
+      const initialSwap = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: client1,
+      });
+      const handoff = initialSwap.handoff!;
+      durableStateRef = handoff.durableStateRef;
+
+      const store1 = new HttpDurableCheckpointClient(
+        server1.url,
+        highAssuranceToken
+      );
+      const saved = await store1.saveCheckpoint({
+        handoff,
+        experience: initialSwap.activeSnapshot.experience,
+      });
+      expect(saved.durableStateRef).toBe(durableStateRef);
+      expect(saved.experience?.authorizationDecisionRef).toBeNull();
+
+      // Reject stale sequence regression and unauthenticated reads.
+      await expect(
+        store1.saveCheckpoint({ handoff })
+      ).rejects.toThrow(/HTTP 400/);
+
+      const unauthGet = await fetch(
+        `${server1.url}/v1/axr/checkpoints/${encodeURIComponent(durableStateRef)}`
+      );
+      expect(unauthGet.status).toBe(401);
+    } finally {
+      await server1.close();
+    }
+
+    // Boot fresh server2 from the same JSONL file to simulate process restart.
+    const server2 = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      checkpointFilePath: tempFile.filePath,
+    });
+    try {
+      const store2 = new HttpDurableCheckpointClient(
+        server2.url,
+        highAssuranceToken
+      );
+      const recovered = await store2.loadCheckpoint(durableStateRef);
+      expect(recovered).not.toBeNull();
+      expect(recovered?.handoff.inheritedPermissionsAllowed).toBe(false);
+      expect(recovered?.handoff.reverificationRequired).toBe(true);
+      expect(recovered?.experience?.authorizationDecisionRef).toBeNull();
+
+      const manifests = getValidatedManifests();
+      const client2 = new RpasBoundaryClient(
+        new HttpRpasTransport(server2.url, { downstreamUrl: downstream.url }),
+        { sessionToken: highAssuranceToken }
+      );
+      const resumed = await resumeFromContinuityHandoff({
+        handoff: recovered!.handoff,
+        targetManifest: manifests["fluent-ui"],
+        requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        resourceScope: "urn:fui:finance:invoice:4821",
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient: client2,
+        nowIso: "2026-12-20T18:05:00Z",
+      });
+      expect(resumed.decision.verdict).toBe("allow");
+      expect(resumed.downstreamResult?.invoiceStatus).toBe("approved");
+      expect(resumed.outcomeEvidence.businessOutcomeStatus).toBe("achieved");
+    } finally {
+      await server2.close();
+      await downstream.close();
+      tempFile.cleanup();
+    }
   });
 });

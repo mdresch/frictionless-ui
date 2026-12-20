@@ -14,10 +14,13 @@ const repoRoot = path.resolve(__dirname, "../../..");
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
 
-export function compileRepoSchema(relPath) {
-  const schema = JSON.parse(
+export function loadRepoSchemaJson(relPath) {
+  return JSON.parse(
     fs.readFileSync(path.resolve(repoRoot, relPath), "utf8")
   );
+}
+
+export function compileCustomSchema(schema) {
   if (schema.$id) {
     const existing = ajv.getSchema(schema.$id);
     if (existing) {
@@ -25,6 +28,10 @@ export function compileRepoSchema(relPath) {
     }
   }
   return ajv.compile(schema);
+}
+
+export function compileRepoSchema(relPath) {
+  return compileCustomSchema(loadRepoSchemaJson(relPath));
 }
 
 export function assertValid(validator, label, value) {

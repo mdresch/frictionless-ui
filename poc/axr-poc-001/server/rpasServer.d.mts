@@ -9,6 +9,7 @@ export interface RpasServerOptions {
   policyMode?: "allow" | "deny" | "indeterminate_outage";
   forceExpiredDecision?: boolean;
   enableDevSessionEndpoint?: boolean;
+  checkpointFilePath?: string | null;
 }
 
 export interface RpasServerHandle {

@@ -14,12 +14,15 @@ import {
   verifyDecisionToken,
   verifySessionToken,
 } from "./cryptoTokens.mjs";
+import { createDurableCheckpointStore } from "./durableCheckpointStore.mjs";
 import {
   PayloadTooLargeError,
   assertValid,
+  compileCustomSchema,
   compileRepoSchema,
   handlePreflight,
   listenHttpServer,
+  loadRepoSchemaJson,
   readJsonPostBody,
   sendJson,
 } from "./httpUtils.mjs";
@@ -28,6 +31,16 @@ const __filename = fileURLToPath(import.meta.url);
 
 export const DEV_SESSION_SECRET = "dev-only-idp-session-secret";
 export const DEV_DECISION_SECRET = "dev-only-rpas-signing-secret";
+
+const rawManifestSchema = loadRepoSchemaJson(
+  "schemas/axr-contract-001/provider-manifest.schema.json"
+);
+const rawExperienceSchema = loadRepoSchemaJson(
+  "schemas/axr-contract-001/experience-instance.schema.json"
+);
+const rawDecisionSchema = loadRepoSchemaJson(
+  "schemas/axr-contract-001/authorization-decision.schema.json"
+);
 
 const validateManifest = compileRepoSchema(
   "schemas/axr-contract-001/provider-manifest.schema.json"
@@ -38,6 +51,33 @@ const validateExperience = compileRepoSchema(
 const validateDecision = compileRepoSchema(
   "schemas/axr-contract-001/authorization-decision.schema.json"
 );
+const validateContextExposureRequest = compileCustomSchema({
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  $id: "https://fui.architecture/schemas/derived/context-exposure-request.schema.json",
+  type: "object",
+  additionalProperties: false,
+  required: ["subject", "capability", "rawContext"],
+  properties: {
+    subject: rawDecisionSchema.properties.subject,
+    capability: rawManifestSchema.properties.capabilities.items,
+    rawContext: { type: "object" },
+  },
+});
+const validateContextExposureResponse = compileCustomSchema({
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  $id: "https://fui.architecture/schemas/derived/context-exposure-response.schema.json",
+  $defs: rawExperienceSchema.$defs,
+  type: "object",
+  additionalProperties: false,
+  required: ["clearedContext", "redactedFields"],
+  properties: {
+    clearedContext: { $ref: "#/$defs/nonSensitiveObject" },
+    redactedFields: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+    },
+  },
+});
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -127,6 +167,9 @@ export function createRpasHttpServer(options = {}) {
   const sessionSecret = options.sessionSecret ?? DEV_SESSION_SECRET;
   const decisionSecret = options.decisionSecret ?? DEV_DECISION_SECRET;
   const enableDevSessionEndpoint = options.enableDevSessionEndpoint ?? false;
+  const checkpointStore = createDurableCheckpointStore({
+    filePath: options.checkpointFilePath ?? null,
+  });
 
   return http.createServer(async (req, res) => {
     if (handlePreflight(req, res)) {
@@ -135,6 +178,34 @@ export function createRpasHttpServer(options = {}) {
 
     if (req.method === "GET" && req.url === "/healthz") {
       sendJson(res, 200, { status: "ok", service: "rpas-boundary" });
+      return;
+    }
+
+    if (
+      req.method === "GET" &&
+      req.url &&
+      req.url.startsWith("/v1/axr/checkpoints/")
+    ) {
+      try {
+        extractVerifiedSubject(req, sessionSecret);
+        const ref = decodeURIComponent(
+          req.url.slice("/v1/axr/checkpoints/".length)
+        );
+        const entry = checkpointStore.getCheckpoint(ref);
+        if (!entry) {
+          sendJson(res, 404, { error: `Checkpoint '${ref}' not found` });
+          return;
+        }
+        sendJson(res, 200, entry);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          sendJson(res, 401, { error: err.message });
+          return;
+        }
+        sendJson(res, 500, {
+          error: err instanceof Error ? err.message : "Checkpoint read failed",
+        });
+      }
       return;
     }
 
@@ -198,11 +269,27 @@ export function createRpasHttpServer(options = {}) {
       const verifiedSubject = extractVerifiedSubject(req, sessionSecret);
       assertNoSubjectSpoof(payload, verifiedSubject);
 
+      if (req.url === "/v1/axr/checkpoints") {
+        const saved = checkpointStore.saveCheckpoint(payload);
+        sendJson(res, 201, saved);
+        return;
+      }
+
       if (req.url === "/v1/rpas/context-exposure") {
+        assertValid(
+          validateContextExposureRequest,
+          "ContextExposureRequest",
+          payload
+        );
         const result = evaluateRpasExposureForContext(
           verifiedSubject,
           payload.capability,
-          payload.rawContext ?? {}
+          payload.rawContext
+        );
+        assertValid(
+          validateContextExposureResponse,
+          "ContextExposureResponse",
+          result
         );
         sendJson(res, 200, result);
         return;
@@ -285,12 +372,19 @@ const isEntrypoint =
 if (isEntrypoint) {
   const port = Number(process.env.RPAS_PORT ?? 4180);
   const host = process.env.RPAS_HOST ?? "127.0.0.1";
+  const checkpointFilePath =
+    process.env.AXR_CHECKPOINT_FILE ??
+    path.resolve(
+      path.dirname(__filename),
+      "../.axr-runtime/checkpoints.jsonl"
+    );
   const handle = await startRpasServer({
     host,
     port,
     enableDevSessionEndpoint: true,
+    checkpointFilePath,
   });
   console.log(
-    `[RPAS] Out-of-process governance boundary listening at ${handle.url}`
+    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (checkpoints: ${checkpointFilePath})`
   );
 }
