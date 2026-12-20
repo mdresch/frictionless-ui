@@ -9,8 +9,10 @@ import {
   verifyExecutionBoundary,
 } from "../src/runtime/rpasCore.mjs";
 import {
+  createOidcSessionVerifier,
   generateDecisionKeyPair,
   issueSessionToken,
+  parseJwtEnvelope,
   parsePublicEd25519Jwk,
   signDecisionToken,
   verifyDecisionToken,
@@ -116,14 +118,38 @@ function evaluateServerPolicy(verifiedSubject, resourceScope, requestedAction, o
   };
 }
 
-function extractVerifiedSubject(req, sessionSecret) {
+async function extractVerifiedSubject(req, authConfig) {
   const authHeader = String(req.headers.authorization ?? "");
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   if (!match) {
     throw new UnauthorizedError("Missing Bearer session token");
   }
+  const token = match[1].trim();
+  const allowedAlgs = authConfig.allowDevSessionAuth
+    ? ["EdDSA", "RS256", "HS256"]
+    : ["EdDSA", "RS256"];
+
+  let envelope;
   try {
-    return verifySessionToken(match[1].trim(), sessionSecret);
+    envelope = parseJwtEnvelope(token, allowedAlgs, ["JWT", "at+jwt", "AXR"]);
+  } catch (err) {
+    throw new UnauthorizedError(
+      err instanceof Error ? err.message : "Invalid Bearer token header"
+    );
+  }
+
+  try {
+    if (envelope.alg === "HS256") {
+      if (!authConfig.allowDevSessionAuth || !authConfig.sessionSecret) {
+        throw new Error("Dev HS256 session authentication is disabled");
+      }
+      return verifySessionToken(token, authConfig.sessionSecret);
+    }
+
+    if (!authConfig.oidcVerifier) {
+      throw new Error("OIDC session verifier is not configured");
+    }
+    return await authConfig.oidcVerifier.verifySessionTokenAsync(token);
   } catch (err) {
     throw new UnauthorizedError(
       err instanceof Error ? err.message : "Invalid session token"
@@ -168,8 +194,21 @@ export function createRpasHttpServer(options = {}) {
   const corruptJwksBody = options.corruptJwksBody ?? null;
   const jwksStatusCode = options.jwksStatusCode ?? 200;
   const jwksDelayMs = options.jwksDelayMs ?? 0;
+  const runtimeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+  const isProduction = runtimeEnv === "production";
   const sessionSecret = options.sessionSecret ?? DEV_SESSION_SECRET;
-  const enableDevSessionEndpoint = options.enableDevSessionEndpoint ?? false;
+  const devSessionMintEnabled =
+    !isProduction && (options.enableDevSessionEndpoint ?? false);
+  const oidcVerifier = options.oidc
+    ? createOidcSessionVerifier(options.oidc)
+    : null;
+  const allowDevSessionAuth =
+    !isProduction && (options.allowDevSessionAuth ?? !oidcVerifier);
+  const authConfig = {
+    oidcVerifier,
+    allowDevSessionAuth,
+    sessionSecret,
+  };
   const checkpointStore = createDurableCheckpointStore({
     filePath: options.checkpointFilePath ?? null,
   });
@@ -230,7 +269,7 @@ export function createRpasHttpServer(options = {}) {
       req.url.startsWith("/v1/axr/checkpoints/")
     ) {
       try {
-        extractVerifiedSubject(req, sessionSecret);
+        await extractVerifiedSubject(req, authConfig);
         const ref = decodeURIComponent(
           req.url.slice("/v1/axr/checkpoints/".length)
         );
@@ -262,12 +301,20 @@ export function createRpasHttpServer(options = {}) {
         await sleep(artificialDelayMs);
       }
 
+      if (req.url === "/v1/auth/dev-session" && !devSessionMintEnabled) {
+        sendJson(res, 403, {
+          error:
+            "Dev session endpoint is disabled outside explicit non-production opt-in",
+        });
+        return;
+      }
+
       const payload = await readJsonPostBody(req, res, maxBodyBytes);
       if (payload === null) {
         return;
       }
 
-      if (enableDevSessionEndpoint && req.url === "/v1/auth/dev-session") {
+      if (req.url === "/v1/auth/dev-session") {
         const subject = payload.subject;
         if (
           !subject ||
@@ -309,7 +356,7 @@ export function createRpasHttpServer(options = {}) {
         return;
       }
 
-      const verifiedSubject = extractVerifiedSubject(req, sessionSecret);
+      const verifiedSubject = await extractVerifiedSubject(req, authConfig);
       assertNoSubjectSpoof(payload, verifiedSubject);
 
       if (req.url === "/v1/axr/checkpoints") {
@@ -422,6 +469,23 @@ const isEntrypoint =
   process.argv[1] && path.resolve(process.argv[1]) === __filename;
 
 if (isEntrypoint) {
+  const runtimeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+  const isProduction = runtimeEnv === "production";
+  const allowDevSession =
+    !isProduction &&
+    (process.env.AXR_ALLOW_DEV_SESSION === "1" ||
+      process.argv.includes("--allow-dev-session"));
+  const oidcIssuer = process.env.OIDC_ISSUER?.trim();
+  const oidcAudience = process.env.OIDC_AUDIENCE?.trim();
+  const oidcJwksUrl = process.env.OIDC_JWKS_URL?.trim();
+  const oidc =
+    oidcIssuer && oidcAudience && oidcJwksUrl
+      ? {
+          issuer: oidcIssuer,
+          audience: oidcAudience,
+          jwksUrl: oidcJwksUrl,
+        }
+      : undefined;
   const port = Number(process.env.RPAS_PORT ?? 4180);
   const host = process.env.RPAS_HOST ?? "127.0.0.1";
   const checkpointFilePath =
@@ -433,10 +497,12 @@ if (isEntrypoint) {
   const handle = await startRpasServer({
     host,
     port,
-    enableDevSessionEndpoint: true,
+    oidc,
+    enableDevSessionEndpoint: allowDevSession,
+    allowDevSessionAuth: allowDevSession,
     checkpointFilePath,
   });
   console.log(
-    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (checkpoints: ${checkpointFilePath})`
+    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (oidc=${Boolean(oidc)}, devSessionEndpoint=${allowDevSession}, checkpoints: ${checkpointFilePath})`
   );
 }

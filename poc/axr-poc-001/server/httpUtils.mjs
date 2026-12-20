@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -125,4 +126,46 @@ export function listenHttpServer(server, host, port) {
       });
     });
   });
+}
+
+export async function startStaticJwksServer(initialKeys = [], options = {}) {
+  const host = options.host ?? "127.0.0.1";
+  const port = options.port ?? 0;
+  let keys = [...initialKeys];
+  let statusCode = options.statusCode ?? 200;
+  let corruptBody = options.corruptBody ?? null;
+
+  const server = http.createServer((req, res) => {
+    if (handlePreflight(req, res)) {
+      return;
+    }
+    if (req.method === "GET" && req.url === "/.well-known/jwks.json") {
+      if (statusCode !== 200) {
+        sendJson(res, statusCode, { error: "JWKS error" });
+        return;
+      }
+      if (corruptBody !== null) {
+        sendJson(res, 200, corruptBody);
+        return;
+      }
+      sendJson(res, 200, { keys });
+      return;
+    }
+    sendJson(res, 404, { error: "Not found" });
+  });
+
+  const handle = await listenHttpServer(server, host, port);
+  return {
+    ...handle,
+    jwksUrl: `${handle.url}/.well-known/jwks.json`,
+    setKeys(nextKeys) {
+      keys = [...nextKeys];
+    },
+    setStatusCode(code) {
+      statusCode = code;
+    },
+    setCorruptBody(body) {
+      corruptBody = body;
+    },
+  };
 }

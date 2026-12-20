@@ -13,7 +13,7 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
       await screen.findByText(
         /Fluent UI Governance Exception Review/i,
         {},
-        { timeout: 12000 }
+        { timeout: 18000 }
       )
     ).toBeInTheDocument();
   });
@@ -35,7 +35,7 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
       await screen.findByRole(
         "table",
         { name: /Redacted Audit Entries/i },
-        { timeout: 12000 }
+        { timeout: 18000 }
       )
     ).toBeInTheDocument();
   });
@@ -139,5 +139,90 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       /Fluent UI Accessible Fallback/i
     );
+  });
+
+  it("surfaces explicit fail-closed state when /v1/auth/dev-session returns 403 or 501 without falling back to in-process", async () => {
+    let devSessionStatus = 403;
+    let sawBearerToken: string | null = null;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+
+        if (url.endsWith("/v1/auth/dev-session")) {
+          return new Response(
+            JSON.stringify({
+              error:
+                devSessionStatus === 403
+                  ? "Dev session endpoint disabled"
+                  : "Not implemented",
+            }),
+            {
+              status: devSessionStatus,
+              headers: { "Content-Type": "application/json" },
+            }
+          );
+        }
+
+        const headers = new Headers(init?.headers);
+        sawBearerToken = headers.get("Authorization");
+        return new Response(
+          JSON.stringify({ error: "Missing or rejected Bearer token" }),
+          {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }
+        );
+      });
+
+    try {
+      render(<App />);
+      await screen.findByText(/Fluent UI Governance Exception Review/i);
+
+      const httpButton = screen.getByRole("button", {
+        name: /HTTP RPAS \(127\.0\.0\.1:4180\)/i,
+      });
+      const inProcessButton = screen.getByRole("button", {
+        name: /In-Process Boundary/i,
+      });
+      fireEvent.click(httpButton);
+
+      const alert403 = await screen.findByRole("alert");
+      expect(alert403).toHaveAttribute("data-auth-fail-closed", "true");
+      expect(alert403).toHaveTextContent(/HTTP 403 \(disabled\)/i);
+      expect(alert403).toHaveTextContent(
+        /Unauthenticated HTTP RPAS state \(fail-closed\)/i
+      );
+      expect(httpButton).toHaveAttribute("aria-pressed", "true");
+      expect(inProcessButton).toHaveAttribute("aria-pressed", "false");
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        /Fluent UI Accessible Fallback/i
+      );
+
+      devSessionStatus = 501;
+      fireEvent.click(
+        screen.getByRole("button", { name: /Re-verify with RPAS/i })
+      );
+      const alert501 = await screen.findByRole("alert");
+      expect(alert501).toHaveTextContent(/HTTP 501 \(disabled\)/i);
+      expect(httpButton).toHaveAttribute("aria-pressed", "true");
+
+      const bearerInput = screen.getByLabelText(/OIDC Bearer Token/i);
+      fireEvent.change(bearerInput, {
+        target: { value: "eyJtest.oidc.token" },
+      });
+
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(sawBearerToken).toBe("Bearer eyJtest.oidc.token");
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

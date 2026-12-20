@@ -1,10 +1,15 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  createOidcSessionVerifier,
   generateDecisionKeyPair,
+  generateOidcKeyPair,
+  issueOidcIdToken,
   issueSessionToken,
+  mapOidcClaimsToAssuranceLevel,
   signDecisionToken,
 } from "../../server/cryptoTokens.mjs";
+import { startStaticJwksServer } from "../../server/httpUtils.mjs";
 import { createTempCheckpointFile } from "../../server/durableCheckpointStore.mjs";
 import {
   startDownstreamServer,
@@ -1016,6 +1021,450 @@ describe("AXR-POC-001 v0.4 Step 1: Ed25519 Decision Signing & JWKS Verification"
       await downstreamLeaky.close();
       await rpasLeakyJwks.close();
       await rpas.close();
+    }
+  });
+});
+
+describe("AXR-POC-001 v0.4 Step 2: OIDC / JWKS Session Auth & Dev-Session Gating", () => {
+  it("authenticates RS256 and EdDSA OIDC tokens via JWKS, rotates IdP keys, and maps acr/amr to assuranceLevel", async () => {
+    const rsaKey = generateOidcKeyPair({ alg: "RS256" });
+    const edKey = generateOidcKeyPair({ alg: "EdDSA" });
+    const rotatedRsa = generateOidcKeyPair({ alg: "RS256" });
+    const idpJwks = await startStaticJwksServer([
+      rsaKey.publicJwk,
+      edKey.publicJwk,
+    ]);
+    const rpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      oidc: {
+        issuer: "https://idp.fui.test",
+        audience: "https://rpas.fui.test",
+        jwksUrl: idpJwks.jwksUrl,
+        clockSkewSec: 15,
+      },
+    });
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpas.url}/.well-known/jwks.json`,
+    });
+
+    try {
+      const rsHighToken = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          acr: "urn:fui:assurance:high",
+          amr: ["pwd", "hwk"],
+        },
+        rsaKey
+      );
+      const rsClient = new RpasBoundaryClient(
+        new HttpRpasTransport(rpas.url, { downstreamUrl: downstream.url }),
+        { sessionToken: rsHighToken }
+      );
+      const allowRes = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: rsClient,
+      });
+      expect(allowRes.activeSnapshot.boundaryFailClosed).toBe(false);
+      expect(allowRes.activeSnapshot.decision.verdict).toBe("allow");
+      expect(allowRes.activeSnapshot.downstreamResult?.executed).toBe(true);
+      expect(allowRes.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "approved"
+      );
+
+      // EdDSA OIDC token with array audience and fido2 MFA should also verify.
+      const edHighToken = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: ["https://other.service", "https://rpas.fui.test"],
+          sub: "user:finance-reviewer-104",
+          amr: ["mfa", "fido2"],
+        },
+        edKey
+      );
+      const manifests = getValidatedManifests();
+      const edClient = new RpasBoundaryClient(
+        new HttpRpasTransport(rpas.url, { downstreamUrl: downstream.url }),
+        { sessionToken: edHighToken }
+      );
+      const edRun = await runAxrPipeline({
+        experienceId: "exp-oidc-eddsa-1",
+        correlationId: "corr-oidc-eddsa-1",
+        durableStateRef: "state-oidc-eddsa-1",
+        manifest: manifests["fluent-ui"],
+        requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        resourceScope: "urn:fui:finance:invoice:4821",
+        intent: {
+          intentId: "intent-oidc-eddsa",
+          goal: "Approve variance via EdDSA OIDC",
+          actionClass: "approve",
+          interpretationMode: "deterministic",
+        },
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient: edClient,
+        nowIso: "2026-12-20T19:00:00Z",
+      });
+      expect(edRun.decision.verdict).toBe("allow");
+
+      // Single-factor amr=['pwd'] downgrades high acr claim to 'low' (fail-closed intersection).
+      expect(
+        mapOidcClaimsToAssuranceLevel({
+          acr: "urn:fui:assurance:high",
+          amr: ["pwd"],
+        })
+      ).toBe("low");
+      expect(mapOidcClaimsToAssuranceLevel({})).toBe("low");
+
+      const downgradedToken = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          acr: "urn:fui:assurance:high",
+          amr: ["pwd"],
+        },
+        rsaKey
+      );
+      const lowClient = new RpasBoundaryClient(new HttpRpasTransport(rpas.url), {
+        sessionToken: downgradedToken,
+      });
+      const deniedRes = await executeScenario("rpas-deny-low-assurance", {
+        rpasClient: lowClient,
+      });
+      expect(deniedRes.activeSnapshot.decision.verdict).toBe("deny");
+      expect(deniedRes.activeSnapshot.decision.subject.assuranceLevel).toBe(
+        "low"
+      );
+
+      // IdP key rotation via static JWKS endpoint.
+      idpJwks.setKeys([rotatedRsa.publicJwk, edKey.publicJwk]);
+      const rotatedToken = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: "https://rpas.fui.test",
+          sub: "user:auditor-201",
+          acr: "aal2",
+          amr: ["pwd", "otp"],
+        },
+        rotatedRsa
+      );
+      const rotatedClient = new RpasBoundaryClient(
+        new HttpRpasTransport(rpas.url),
+        { sessionToken: rotatedToken }
+      );
+      const auditRun = await runAxrPipeline({
+        experienceId: "exp-oidc-rotated-audit",
+        correlationId: "corr-oidc-rotated-audit",
+        durableStateRef: "state-oidc-rotated-audit",
+        manifest: manifests.mui,
+        requestedCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+        requestedAction: "query_audit_entries",
+        resourceScope: "urn:fui:audit:ledger:read",
+        intent: {
+          intentId: "intent-oidc-audit",
+          goal: "Inspect audit ledger after OIDC rotation",
+          actionClass: "read",
+          interpretationMode: "deterministic",
+        },
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:auditor-201",
+          subjectType: "human",
+          assuranceLevel: "medium",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient: rotatedClient,
+        nowIso: "2026-12-20T19:01:00Z",
+      });
+      expect(auditRun.decision.verdict).toBe("allow");
+      expect(auditRun.decision.subject.assuranceLevel).toBe("medium");
+    } finally {
+      await downstream.close();
+      await rpas.close();
+      await idpJwks.close();
+    }
+  });
+
+  it("enforces strict algorithm pinning, clock-skew bounds, and rejects HS256/none on OIDC", async () => {
+    const rsaKey = generateOidcKeyPair({ alg: "RS256" });
+    const edKey = generateOidcKeyPair({ alg: "EdDSA" });
+    const idpJwks = await startStaticJwksServer([
+      rsaKey.publicJwk,
+      edKey.publicJwk,
+    ]);
+    const oidcRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      oidc: {
+        issuer: "https://idp.fui.test",
+        audience: "https://rpas.fui.test",
+        jwksUrl: idpJwks.jwksUrl,
+        clockSkewSec: 15,
+      },
+    });
+    const mixedRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      allowDevSessionAuth: true,
+      oidc: {
+        issuer: "https://idp.fui.test",
+        audience: "https://rpas.fui.test",
+        jwksUrl: idpJwks.jwksUrl,
+        clockSkewSec: 15,
+      },
+    });
+
+    try {
+      expect(() =>
+        createOidcSessionVerifier({
+          issuer: "https://idp.fui.test",
+          audience: "https://rpas.fui.test",
+          jwksUrl: idpJwks.jwksUrl,
+          allowedAlgorithms: ["HS256" as unknown as "RS256"],
+        })
+      ).toThrow(/forbids algorithm/);
+
+      // Dev HS256 token rejected (401 -> fail closed) when OIDC is enabled without fallback.
+      const devToken = issueSessionToken(
+        {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        DEV_SESSION_SECRET
+      );
+      const devRes = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: new RpasBoundaryClient(
+          new HttpRpasTransport(oidcRpas.url),
+          { sessionToken: devToken }
+        ),
+      });
+      expect(devRes.activeSnapshot.boundaryFailClosed).toBe(true);
+      expect(devRes.activeSnapshot.decision.verdict).toBe(
+        "fail_closed_fallback"
+      );
+
+      // Even with dev fallback enabled, an HS256 token claiming an OIDC issuer is rejected.
+      const verifier = createOidcSessionVerifier({
+        issuer: "https://idp.fui.test",
+        audience: "https://rpas.fui.test",
+        jwksUrl: idpJwks.jwksUrl,
+        clockSkewSec: 15,
+      });
+      await expect(verifier.verifySessionTokenAsync(devToken)).rejects.toThrow(
+        /disallowed JWT algorithm/i
+      );
+
+      const now = 1_800_000_000;
+      const validBody = encodeBase64UrlJson({
+        iss: "https://idp.fui.test",
+        aud: "https://rpas.fui.test",
+        sub: "user:finance-reviewer-104",
+        acr: "urn:fui:assurance:high",
+        iat: now,
+        nbf: now,
+        exp: now + 300,
+      });
+      const algNoneToken = `${encodeBase64UrlJson({
+        alg: "none",
+        typ: "JWT",
+        kid: rsaKey.kid,
+      })}.${validBody}.nosig`;
+      await expect(
+        verifier.verifySessionTokenAsync(algNoneToken, now)
+      ).rejects.toThrow(/disallowed JWT algorithm/i);
+
+      // Cross-algorithm pinning mismatch: RSA kid signed or labeled with EdDSA must reject.
+      const eddsaOnRsaKid = `${encodeBase64UrlJson({
+        alg: "EdDSA",
+        typ: "JWT",
+        kid: rsaKey.kid,
+      })}.${validBody}.fakesig`;
+      await expect(
+        verifier.verifySessionTokenAsync(eddsaOnRsaKid, now)
+      ).rejects.toThrow(/algorithm pinning mismatch/i);
+
+      // Issuer, audience, expiration, and nbf clock-skew enforcement.
+      const badIss = issueOidcIdToken(
+        {
+          iss: "https://evil.idp.test",
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          exp: now + 300,
+        },
+        rsaKey,
+        { nowSec: now }
+      );
+      await expect(verifier.verifySessionTokenAsync(badIss, now)).rejects.toThrow(
+        /issuer mismatch/i
+      );
+
+      const badAud = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: "https://other.api",
+          sub: "user:finance-reviewer-104",
+          exp: now + 300,
+        },
+        rsaKey,
+        { nowSec: now }
+      );
+      await expect(verifier.verifySessionTokenAsync(badAud, now)).rejects.toThrow(
+        /audience mismatch/i
+      );
+
+      const skewToken = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          acr: "urn:fui:assurance:high",
+          iat: now,
+          nbf: now + 5,
+          exp: now + 10,
+        },
+        rsaKey
+      );
+      // Within +/-15s clockSkewSec: valid at `now` and `now + 20`.
+      await expect(
+        verifier.verifySessionTokenAsync(skewToken, now)
+      ).resolves.toMatchObject({
+        subjectId: "user:finance-reviewer-104",
+        assuranceLevel: "high",
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(skewToken, now + 20)
+      ).resolves.toMatchObject({ subjectId: "user:finance-reviewer-104" });
+      // Beyond 15s skew: rejected on nbf and exp.
+      await expect(
+        verifier.verifySessionTokenAsync(skewToken, now - 15)
+      ).rejects.toThrow(/not yet active/i);
+      await expect(
+        verifier.verifySessionTokenAsync(skewToken, now + 30)
+      ).rejects.toThrow(/expired/i);
+
+      // Private JWK parameters leaked via OIDC JWKS must fail closed.
+      verifier.clearCache();
+      idpJwks.setCorruptBody(
+        JSON.stringify({
+          keys: [{ ...edKey.publicJwk, d: "leaked-private-key" }],
+        })
+      );
+      const edTok = issueOidcIdToken(
+        {
+          iss: "https://idp.fui.test",
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          exp: now + 300,
+        },
+        edKey,
+        { nowSec: now }
+      );
+      await expect(
+        verifier.verifySessionTokenAsync(edTok, now)
+      ).rejects.toThrow(/private key parameter/i);
+
+      // Mixed-mode server still fails closed against alg:none tokens.
+      const mixedAlgNone = await fetch(`${mixedRpas.url}/v1/rpas/evaluate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${algNoneToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      expect(mixedAlgNone.status).toBe(401);
+    } finally {
+      await mixedRpas.close();
+      await oidcRpas.close();
+      await idpJwks.close();
+    }
+  });
+
+  it("gates /v1/auth/dev-session by default and in production mode", async () => {
+    const gatedDefault = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    const prodRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      nodeEnv: "production",
+      enableDevSessionEndpoint: true,
+    });
+    const devRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      enableDevSessionEndpoint: true,
+    });
+
+    try {
+      const defaultRes = await fetch(`${gatedDefault.url}/v1/auth/dev-session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: {
+            subjectId: "user:finance-reviewer-104",
+            subjectType: "human",
+            assuranceLevel: "high",
+          },
+        }),
+      });
+      expect(defaultRes.status).toBe(403);
+
+      const prodRes = await fetch(`${prodRpas.url}/v1/auth/dev-session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: {
+            subjectId: "user:finance-reviewer-104",
+            subjectType: "human",
+            assuranceLevel: "high",
+          },
+        }),
+      });
+      expect(prodRes.status).toBe(403);
+
+      const devRes = await fetch(`${devRpas.url}/v1/auth/dev-session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: {
+            subjectId: "user:finance-reviewer-104",
+            subjectType: "human",
+            assuranceLevel: "high",
+          },
+        }),
+      });
+      expect(devRes.status).toBe(200);
+      const minted = (await devRes.json()) as { sessionToken: string };
+      expect(minted.sessionToken).toBeTruthy();
+
+      const scenarioRes = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: new RpasBoundaryClient(new HttpRpasTransport(devRpas.url), {
+          sessionToken: minted.sessionToken,
+        }),
+      });
+      expect(scenarioRes.activeSnapshot.decision.verdict).toBe("allow");
+    } finally {
+      await prodRpas.close();
+      await devRpas.close();
+      await gatedDefault.close();
     }
   });
 });

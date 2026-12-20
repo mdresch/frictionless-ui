@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "rpas:server": "node server/rpasServer.mjs",
+    "rpas:server:dev": "node server/rpasServer.mjs --allow-dev-session",
     "downstream:server": "node server/downstreamServer.mjs",
     "codegen": "node scripts/generate-types.mjs",
     "codegen:check": "node scripts/generate-types.mjs --check",

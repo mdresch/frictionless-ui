@@ -1,5 +1,6 @@
 import type {
   Ed25519DecisionKeyPair,
+  OidcSessionVerifierOptions,
   PublicEd25519Jwk,
 } from "./cryptoTokens.mjs";
 
@@ -13,6 +14,9 @@ export interface RpasServerOptions {
   jwksStatusCode?: number;
   jwksDelayMs?: number;
   sessionSecret?: string;
+  nodeEnv?: string;
+  oidc?: OidcSessionVerifierOptions;
+  allowDevSessionAuth?: boolean;
   decisionKeyPair?: Ed25519DecisionKeyPair;
   extraPublicJwks?: PublicEd25519Jwk[];
   policyMode?: "allow" | "deny" | "indeterminate_outage";

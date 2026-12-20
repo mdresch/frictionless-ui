@@ -15,7 +15,15 @@ import {
 
 type BoundaryMode = "in-process" | "http-local" | "simulate-timeout";
 
-async function fetchDevSessionToken(scenarioId: ScenarioId): Promise<string | undefined> {
+interface DevSessionLookup {
+  sessionToken?: string;
+  statusCode?: number;
+  errorMessage?: string;
+}
+
+async function fetchDevSessionToken(
+  scenarioId: ScenarioId
+): Promise<DevSessionLookup> {
   try {
     const res = await fetch("http://127.0.0.1:4180/v1/auth/dev-session", {
       method: "POST",
@@ -23,12 +31,39 @@ async function fetchDevSessionToken(scenarioId: ScenarioId): Promise<string | un
       body: JSON.stringify({ subject: getScenarioSubject(scenarioId) }),
     });
     if (!res.ok) {
-      return undefined;
+      let detail = "";
+      try {
+        const errBody = (await res.json()) as { error?: unknown };
+        if (typeof errBody.error === "string" && errBody.error.trim()) {
+          detail = ` (${errBody.error})`;
+        }
+      } catch {
+        // Ignore non-JSON error body from gateway/server.
+      }
+      const modeLabel =
+        res.status === 403 || res.status === 404 || res.status === 501
+          ? "disabled"
+          : "rejected";
+      return {
+        statusCode: res.status,
+        errorMessage: `Unauthenticated HTTP RPAS state (fail-closed): /v1/auth/dev-session returned HTTP ${res.status} (${modeLabel})${detail}. Supply a verified OIDC Bearer token; AXR will not fall back to an unverified or in-process session.`,
+      };
     }
     const data = (await res.json()) as { sessionToken?: string };
-    return data.sessionToken;
-  } catch {
-    return undefined;
+    if (!data.sessionToken) {
+      return {
+        statusCode: res.status,
+        errorMessage:
+          "Unauthenticated HTTP RPAS state (fail-closed): /v1/auth/dev-session omitted sessionToken.",
+      };
+    }
+    return { sessionToken: data.sessionToken };
+  } catch (err) {
+    return {
+      errorMessage: `Unauthenticated HTTP RPAS state (fail-closed): /v1/auth/dev-session unreachable (${
+        err instanceof Error ? err.message : "network error"
+      }).`,
+    };
   }
 }
 
@@ -41,6 +76,11 @@ export const App: React.FC = () => {
   const [rawPrompt, setRawPrompt] = useState(
     "Approve invoice #4821 amount variance"
   );
+  const [oidcBearerToken, setOidcBearerToken] = useState("");
+  const [authFailureMessage, setAuthFailureMessage] = useState<string | null>(
+    null
+  );
+  const [httpRetryNonce, setHttpRetryNonce] = useState(0);
   const [result, setResult] = useState<ScenarioResult | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
@@ -50,8 +90,21 @@ export const App: React.FC = () => {
 
     const run = async () => {
       let client: RpasBoundaryClient;
+      let nextAuthFailure: string | null = null;
       if (boundaryMode === "http-local") {
-        const sessionToken = await fetchDevSessionToken(scenarioId);
+        const providedBearer = oidcBearerToken.trim();
+        let sessionToken: string | undefined;
+        if (providedBearer) {
+          sessionToken = providedBearer;
+        } else {
+          const lookup = await fetchDevSessionToken(scenarioId);
+          sessionToken = lookup.sessionToken;
+          if (!sessionToken) {
+            nextAuthFailure =
+              lookup.errorMessage ??
+              "Unauthenticated HTTP RPAS state (fail-closed).";
+          }
+        }
         client = new RpasBoundaryClient(
           new HttpRpasTransport("http://127.0.0.1:4180", {
             downstreamUrl: "http://127.0.0.1:4181",
@@ -65,6 +118,10 @@ export const App: React.FC = () => {
         );
       } else {
         client = new RpasBoundaryClient(new InProcessRpasTransport());
+      }
+
+      if (!cancelled) {
+        setAuthFailureMessage(nextAuthFailure);
       }
 
       const nextResult = await executeScenario(scenarioId, {
@@ -88,7 +145,14 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [scenarioId, recollectedExpiredContext, boundaryMode, rawPrompt]);
+  }, [
+    scenarioId,
+    recollectedExpiredContext,
+    boundaryMode,
+    rawPrompt,
+    oidcBearerToken,
+    httpRetryNonce,
+  ]);
 
   const activeSnapshot = result?.activeSnapshot;
   const handoff = result?.handoff;
@@ -159,6 +223,66 @@ export const App: React.FC = () => {
           );
         })}
       </section>
+
+      {boundaryMode === "http-local" && (
+        <section
+          aria-label="HTTP RPAS Bearer Token Configuration"
+          style={{
+            border: "1px solid #cbd5e1",
+            borderRadius: 8,
+            padding: 12,
+            marginBottom: 14,
+            background: "#f8fafc",
+          }}
+        >
+          <label
+            htmlFor="oidc-bearer-token-input"
+            style={{
+              display: "block",
+              fontSize: 12,
+              fontWeight: 600,
+              marginBottom: 6,
+              color: "#334155",
+            }}
+          >
+            OIDC Bearer Token (HTTP RPAS; leave blank to probe explicit
+            non-production /v1/auth/dev-session):
+          </label>
+          <input
+            id="oidc-bearer-token-input"
+            type="text"
+            placeholder="eyJ... (optional OIDC JWT for hardened RPAS)"
+            value={oidcBearerToken}
+            onChange={(e) => setOidcBearerToken(e.target.value)}
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              padding: "6px 10px",
+              borderRadius: 6,
+              border: "1px solid #94a3b8",
+              fontSize: 12,
+            }}
+          />
+          {authFailureMessage && (
+            <p
+              role="alert"
+              data-auth-fail-closed="true"
+              style={{
+                margin: "10px 0 0",
+                padding: "8px 12px",
+                borderRadius: 6,
+                background: "#fef2f2",
+                border: "1px solid #fecaca",
+                color: "#991b1b",
+                fontSize: 13,
+                fontWeight: 500,
+              }}
+            >
+              {authFailureMessage}
+            </p>
+          )}
+        </section>
+      )}
 
       <section
         aria-label="Scenario Selector"
@@ -280,6 +404,8 @@ export const App: React.FC = () => {
               onTriggerFallbackReauth={() => {
                 if (boundaryMode === "simulate-timeout") {
                   setBoundaryMode("in-process");
+                } else if (boundaryMode === "http-local") {
+                  setHttpRetryNonce((n) => n + 1);
                 }
                 if (scenarioId === "expired-context-rollback") {
                   setRecollectedExpiredContext(true);
