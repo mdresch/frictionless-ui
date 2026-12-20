@@ -20,6 +20,7 @@ import {
   validateOutcomeEvidence,
 } from "../contracts/validators";
 import {
+  type DownstreamExecutionResult,
   InProcessRpasTransport,
   RpasBoundaryClient,
   verifyRunCorrelation,
@@ -46,6 +47,8 @@ export interface AxrRunSnapshot {
   manifest: ProviderManifest;
   experience: ExperienceInstance;
   decision: AuthorizationDecision;
+  decisionToken: string | null;
+  downstreamResult?: DownstreamExecutionResult;
   outcomeEvidence: OutcomeEvidence;
   activeSlot: ActiveSurfaceSlot;
   redactedContextFields: string[];
@@ -226,6 +229,7 @@ export async function runAxrPipeline(
     anyBoundaryFailClosed = true;
   }
   const decision = evalRes.decision;
+  const decisionToken = evalRes.decisionToken;
 
   const stage5Allowed =
     decision.verdict === "allow" &&
@@ -244,12 +248,13 @@ export async function runAxrPipeline(
         : `RPAS failed closed with '${decision.verdict}' (fallbackMode=${decision.fallbackMode}).`,
   });
 
-  // Stage 6: Execution Orchestration (independent RPAS boundary verification)
+  // Stage 6: Execution Orchestration (independent RPAS + downstream verification)
   const execClockIso = new Date(
     nowMs + (input.policyFixture.forceExpiredDecision ? 2000 : 100)
   ).toISOString();
   const boundaryCheck = await client.verifyExecution({
     decision,
+    decisionToken,
     experience: preDecisionInstance,
     capabilityId: input.requestedCapabilityId,
     requestedAction: input.requestedAction,
@@ -259,22 +264,45 @@ export async function runAxrPipeline(
     anyBoundaryFailClosed = true;
   }
 
-  const executionAllowed = stage5Allowed && boundaryCheck.allowed;
+  let executionAllowed = stage5Allowed && boundaryCheck.allowed;
+  let downstreamResult: DownstreamExecutionResult | undefined;
+  if (executionAllowed && client.transport.hasDownstreamBoundary) {
+    downstreamResult = await client.executeDownstream({
+      decision,
+      decisionToken,
+      experience: preDecisionInstance,
+      capabilityId: input.requestedCapabilityId,
+      requestedAction: input.requestedAction,
+      nowIso: execClockIso,
+    });
+    if (downstreamResult.boundaryFailClosed) {
+      anyBoundaryFailClosed = true;
+    }
+    if (!downstreamResult.executed) {
+      executionAllowed = false;
+    }
+  }
+
   stageTrace.push({
     stage: "execution_orchestration",
     status: executionAllowed ? "passed" : "blocked_fail_closed",
     summary: executionAllowed
-      ? `Execution boundary verified (${boundaryCheck.reason}); dispatched '${input.requestedAction}'.`
-      : `Execution blocked at boundary: ${boundaryCheck.reason}.`,
+      ? downstreamResult
+        ? `Downstream boundary verified signature & mutated state (${downstreamResult.outcomeSummary}).`
+        : `Execution boundary verified (${boundaryCheck.reason}); dispatched '${input.requestedAction}'.`
+      : `Execution blocked at boundary: ${downstreamResult?.outcomeSummary ?? boundaryCheck.reason}.`,
   });
 
   // Stage 7: Outcome Verification (completion vs. business outcome)
   const executionCompletionStatus: OutcomeEvidence["executionCompletionStatus"] =
     executionAllowed ? "completed" : "blocked_fail_closed";
+  const downstreamAchieved = downstreamResult
+    ? downstreamResult.businessOutcomeAchieved
+    : (input.downstreamBusinessOutcome ?? "achieved") !== "not_achieved";
   const businessOutcomeStatus: OutcomeEvidence["businessOutcomeStatus"] =
     !executionAllowed
       ? "blocked"
-      : (input.downstreamBusinessOutcome ?? "achieved") === "not_achieved"
+      : !downstreamAchieved
         ? "not_achieved"
         : "achieved";
 
@@ -360,9 +388,11 @@ export async function runAxrPipeline(
       ? `Missing capability '${input.requestedCapabilityId}' on '${input.manifest.providerId}'`
       : !discoveredCap
         ? `Capability '${input.requestedCapabilityId}' withheld at Stage 3`
-        : !executionAllowed
-          ? boundaryCheck.reason
-          : undefined;
+        : downstreamResult && !downstreamResult.executed
+          ? downstreamResult.outcomeSummary
+          : !executionAllowed
+            ? boundaryCheck.reason
+            : undefined;
 
   const activeSlot: ActiveSurfaceSlot =
     executionAllowed && discoveredCap
@@ -387,6 +417,8 @@ export async function runAxrPipeline(
     manifest: input.manifest,
     experience: finalExperience,
     decision,
+    decisionToken,
+    downstreamResult,
     outcomeEvidence,
     activeSlot,
     redactedContextFields: exposureRes.redactedFields,

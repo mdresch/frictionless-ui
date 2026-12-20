@@ -63,6 +63,33 @@ export const SCENARIO_LABELS: Array<{ id: ScenarioId; label: string }> = [
 
 const BASE_NOW = "2026-12-20T18:00:00Z";
 
+export function getScenarioSubject(id: ScenarioId): {
+  subjectId: string;
+  subjectType: "human" | "service" | "delegated_agent";
+  assuranceLevel: "low" | "medium" | "high";
+} {
+  switch (id) {
+    case "rpas-deny-low-assurance":
+      return {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "low",
+      };
+    case "mui-audit-ledger-allow":
+      return {
+        subjectId: "user:auditor-201",
+        subjectType: "human",
+        assuranceLevel: "high",
+      };
+    default:
+      return {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      };
+  }
+}
+
 async function runRadixIntake(
   manifests: ReturnType<typeof getValidatedManifests>,
   assuranceLevel: "low" | "medium" | "high" = "medium",

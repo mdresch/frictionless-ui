@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ProviderSurfaceRenderer } from "./adapters/ProviderSurfaceRenderer";
 import {
   HttpRpasTransport,
@@ -8,11 +8,29 @@ import {
 import {
   SCENARIO_LABELS,
   executeScenario,
+  getScenarioSubject,
   type ScenarioId,
   type ScenarioResult,
 } from "./scenarios/demoScenarios";
 
 type BoundaryMode = "in-process" | "http-local" | "simulate-timeout";
+
+async function fetchDevSessionToken(scenarioId: ScenarioId): Promise<string | undefined> {
+  try {
+    const res = await fetch("http://127.0.0.1:4180/v1/auth/dev-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject: getScenarioSubject(scenarioId) }),
+    });
+    if (!res.ok) {
+      return undefined;
+    }
+    const data = (await res.json()) as { sessionToken?: string };
+    return data.sessionToken;
+  } catch {
+    return undefined;
+  }
+}
 
 export const App: React.FC = () => {
   const [scenarioId, setScenarioId] =
@@ -21,38 +39,45 @@ export const App: React.FC = () => {
   const [recollectedExpiredContext, setRecollectedExpiredContext] =
     useState(false);
   const [result, setResult] = useState<ScenarioResult | null>(null);
-
-  const rpasClient = useMemo(() => {
-    switch (boundaryMode) {
-      case "http-local":
-        return new RpasBoundaryClient(
-          new HttpRpasTransport("http://127.0.0.1:4180"),
-          { timeoutMs: 2000 }
-        );
-      case "simulate-timeout":
-        return new RpasBoundaryClient(
-          new InProcessRpasTransport({ simulateLatencyMs: 250 }),
-          { timeoutMs: 40 }
-        );
-      case "in-process":
-        return new RpasBoundaryClient(new InProcessRpasTransport());
-    }
-  }, [boundaryMode]);
+  const [actionBanner, setActionBanner] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    executeScenario(scenarioId, {
-      recollectedExpiredContext,
-      rpasClient,
-    }).then((nextResult) => {
+    setActionBanner(null);
+
+    const run = async () => {
+      let client: RpasBoundaryClient;
+      if (boundaryMode === "http-local") {
+        const sessionToken = await fetchDevSessionToken(scenarioId);
+        client = new RpasBoundaryClient(
+          new HttpRpasTransport("http://127.0.0.1:4180", {
+            downstreamUrl: "http://127.0.0.1:4181",
+          }),
+          { timeoutMs: 2000, sessionToken }
+        );
+      } else if (boundaryMode === "simulate-timeout") {
+        client = new RpasBoundaryClient(
+          new InProcessRpasTransport({ simulateLatencyMs: 250 }),
+          { timeoutMs: 40 }
+        );
+      } else {
+        client = new RpasBoundaryClient(new InProcessRpasTransport());
+      }
+
+      const nextResult = await executeScenario(scenarioId, {
+        recollectedExpiredContext,
+        rpasClient: client,
+      });
       if (!cancelled) {
         setResult(nextResult);
       }
-    });
+    };
+
+    void run();
     return () => {
       cancelled = true;
     };
-  }, [scenarioId, recollectedExpiredContext, rpasClient]);
+  }, [scenarioId, recollectedExpiredContext, boundaryMode]);
 
   const activeSnapshot = result?.activeSnapshot;
   const handoff = result?.handoff;
@@ -179,6 +204,11 @@ export const App: React.FC = () => {
             <ProviderSurfaceRenderer
               slot={activeSnapshot.activeSlot}
               experience={activeSnapshot.experience}
+              onPrimaryAction={() => {
+                setActionBanner(
+                  `Action acknowledged under decision ${activeSnapshot.decision.decisionId} (businessOutcome=${activeSnapshot.outcomeEvidence.businessOutcomeStatus}).`
+                );
+              }}
               onTriggerFallbackReauth={() => {
                 if (boundaryMode === "simulate-timeout") {
                   setBoundaryMode("in-process");
@@ -188,6 +218,23 @@ export const App: React.FC = () => {
                 }
               }}
             />
+
+            {actionBanner && (
+              <p
+                role="note"
+                style={{
+                  margin: "12px 0 0",
+                  padding: "8px 12px",
+                  borderRadius: 6,
+                  background: "#eff6ff",
+                  border: "1px solid #bfdbfe",
+                  color: "#1e3a8a",
+                  fontSize: 13,
+                }}
+              >
+                {actionBanner}
+              </p>
+            )}
           </section>
 
           <div
@@ -267,6 +314,8 @@ export const App: React.FC = () => {
                   verdict=<code>{activeSnapshot.decision.verdict}</code>,
                   authority=
                   <code>{activeSnapshot.decision.governanceAuthority}</code>,
+                  signedToken=
+                  <code>{String(Boolean(activeSnapshot.decisionToken))}</code>,
                   transferable=
                   <code>
                     {String(

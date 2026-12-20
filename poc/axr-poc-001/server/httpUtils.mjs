@@ -1,0 +1,121 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import {
+  ContractValidationError,
+  parseContractJson,
+} from "../src/contracts/jsonGuard.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "../../..");
+
+const ajv = new Ajv2020({ allErrors: true, strict: false });
+addFormats(ajv);
+
+export function compileRepoSchema(relPath) {
+  const schema = JSON.parse(
+    fs.readFileSync(path.resolve(repoRoot, relPath), "utf8")
+  );
+  if (schema.$id) {
+    const existing = ajv.getSchema(schema.$id);
+    if (existing) {
+      return existing;
+    }
+  }
+  return ajv.compile(schema);
+}
+
+export function assertValid(validator, label, value) {
+  if (!validator(value)) {
+    const details = (validator.errors ?? []).map(
+      (err) => `${err.instancePath || "/"} ${err.message ?? "invalid"}`
+    );
+    throw new ContractValidationError(label, details);
+  }
+}
+
+export class PayloadTooLargeError extends Error {
+  constructor(maxBytes) {
+    super(`Payload exceeds maxBodyBytes limit (${maxBytes} bytes)`);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+export function sendJson(res, statusCode, body) {
+  const raw = typeof body === "string" ? body : JSON.stringify(body);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  });
+  res.end(raw);
+}
+
+export function handlePreflight(req, res) {
+  if (req.method !== "OPTIONS") {
+    return false;
+  }
+  res.writeHead(204, {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  });
+  res.end();
+  return true;
+}
+
+export async function readJsonPostBody(req, res, maxBodyBytes) {
+  const contentType = String(req.headers["content-type"] ?? "");
+  const mediaType = contentType.split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    sendJson(res, 415, {
+      error: "Unsupported Media Type: expected application/json",
+    });
+    return null;
+  }
+
+  const contentLength = Number(req.headers["content-length"] ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBodyBytes) {
+    sendJson(res, 413, {
+      error: `Payload exceeds maxBodyBytes limit (${maxBodyBytes} bytes)`,
+    });
+    return null;
+  }
+
+  const chunks = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    totalBytes += chunk.length;
+    if (totalBytes > maxBodyBytes) {
+      throw new PayloadTooLargeError(maxBodyBytes);
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  const payload = parseContractJson(raw);
+  if (!payload || typeof payload !== "object") {
+    throw new ContractValidationError("RequestBody", ["Expected JSON object"]);
+  }
+  return payload;
+}
+
+export function listenHttpServer(server, host, port) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === "object" && addr ? addr.port : port;
+      resolve({
+        url: `http://${host}:${actualPort}`,
+        close: () =>
+          new Promise((closeResolve, closeReject) => {
+            server.closeAllConnections?.();
+            server.close((err) => (err ? closeReject(err) : closeResolve()));
+          }),
+      });
+    });
+  });
+}

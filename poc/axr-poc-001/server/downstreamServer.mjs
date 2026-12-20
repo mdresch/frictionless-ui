@@ -1,0 +1,184 @@
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ContractValidationError } from "../src/contracts/jsonGuard.mjs";
+import { verifyExecutionBoundary } from "../src/runtime/rpasCore.mjs";
+import { verifyDecisionToken } from "./cryptoTokens.mjs";
+import {
+  PayloadTooLargeError,
+  assertValid,
+  compileRepoSchema,
+  handlePreflight,
+  listenHttpServer,
+  readJsonPostBody,
+  sendJson,
+} from "./httpUtils.mjs";
+import { DEV_DECISION_SECRET } from "./rpasServer.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+
+const validateExperience = compileRepoSchema(
+  "schemas/axr-contract-001/experience-instance.schema.json"
+);
+const validateDecision = compileRepoSchema(
+  "schemas/axr-contract-001/authorization-decision.schema.json"
+);
+
+/**
+ * Independent Downstream Finance/Audit Mutating Boundary.
+ * Holds only the RPAS decision verification secret—never session signing secrets
+ * or RPAS policy evaluation logic.
+ */
+export function createDownstreamHttpServer(options = {}) {
+  const maxBodyBytes = options.maxBodyBytes ?? 64 * 1024;
+  const decisionSecret = options.decisionSecret ?? DEV_DECISION_SECRET;
+
+  const ledgerState = {
+    invoice4821: {
+      invoiceId: "4821",
+      status: options.erpHoldActive ? "erp_hold" : "pending_exception",
+      erpHoldActive: Boolean(options.erpHoldActive),
+      mutations: [],
+    },
+  };
+
+  return http.createServer(async (req, res) => {
+    if (handlePreflight(req, res)) {
+      return;
+    }
+
+    if (req.method === "GET" && req.url === "/healthz") {
+      sendJson(res, 200, { status: "ok", service: "downstream-finance-api" });
+      return;
+    }
+
+    if (req.method === "GET" && req.url === "/v1/invoices/4821") {
+      sendJson(res, 200, ledgerState.invoice4821);
+      return;
+    }
+
+    if (req.method !== "POST") {
+      sendJson(res, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    try {
+      const payload = await readJsonPostBody(req, res, maxBodyBytes);
+      if (payload === null) {
+        return;
+      }
+
+      if (req.url === "/v1/downstream/execute") {
+        assertValid(validateExperience, "ExperienceInstance", payload.experience);
+        if (!payload.decision || typeof payload.decision !== "object") {
+          sendJson(res, 403, {
+            executed: false,
+            reason: "Missing AuthorizationDecision at downstream mutating boundary",
+          });
+          return;
+        }
+        assertValid(validateDecision, "AuthorizationDecision", payload.decision);
+
+        try {
+          verifyDecisionToken(
+            payload.decisionToken,
+            payload.decision,
+            decisionSecret
+          );
+        } catch (sigErr) {
+          sendJson(res, 403, {
+            executed: false,
+            reason: `Invalid RPAS decision signature: ${
+              sigErr instanceof Error ? sigErr.message : "verification failed"
+            }`,
+          });
+          return;
+        }
+
+        const boundaryVerdict = verifyExecutionBoundary({
+          decision: payload.decision,
+          experience: payload.experience,
+          capabilityId: payload.capabilityId,
+          requestedAction: payload.requestedAction,
+          nowIso: payload.nowIso,
+        });
+
+        if (!boundaryVerdict.allowed) {
+          sendJson(res, 403, {
+            executed: false,
+            reason: boundaryVerdict.reason,
+          });
+          return;
+        }
+
+        const executionRecordId = `exec-rec-${ledgerState.invoice4821.mutations.length + 1}-${Date.parse(payload.nowIso)}`;
+        ledgerState.invoice4821.mutations.push({
+          executionRecordId,
+          decisionId: payload.decision.decisionId,
+          correlationId: payload.experience.correlationId,
+          requestedAction: payload.requestedAction,
+          actorId: payload.decision.subject.subjectId,
+          executedAt: payload.nowIso,
+        });
+
+        let businessOutcomeAchieved = true;
+        let outcomeSummary = `Downstream execution '${payload.requestedAction}' committed.`;
+
+        if (payload.requestedAction === "approve_invoice_variance") {
+          if (ledgerState.invoice4821.erpHoldActive) {
+            ledgerState.invoice4821.status = "erp_hold";
+            businessOutcomeAchieved = false;
+            outcomeSummary =
+              "Approval request committed, but downstream ERP hold kept invoice 4821 in 'erp_hold'.";
+          } else {
+            ledgerState.invoice4821.status = "approved";
+            outcomeSummary = "Invoice 4821 approved and settled in downstream ledger.";
+          }
+        }
+
+        sendJson(res, 200, {
+          executed: true,
+          executionCompletionStatus: "completed",
+          businessOutcomeAchieved,
+          executionRecordId,
+          invoiceStatus: ledgerState.invoice4821.status,
+          outcomeSummary,
+        });
+        return;
+      }
+
+      sendJson(res, 404, { error: "Unknown downstream endpoint" });
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        sendJson(res, 413, { error: err.message });
+        return;
+      }
+      if (err instanceof ContractValidationError) {
+        sendJson(res, 400, { error: err.message, details: err.details });
+        return;
+      }
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : "Downstream internal failure",
+      });
+    }
+  });
+}
+
+export async function startDownstreamServer(options = {}) {
+  const host = options.host ?? "127.0.0.1";
+  const port = options.port ?? 0;
+  const server = createDownstreamHttpServer(options);
+  return listenHttpServer(server, host, port);
+}
+
+const isEntrypoint =
+  process.argv[1] && path.resolve(process.argv[1]) === __filename;
+
+if (isEntrypoint) {
+  const port = Number(process.env.DOWNSTREAM_PORT ?? 4181);
+  const host = process.env.DOWNSTREAM_HOST ?? "127.0.0.1";
+  const handle = await startDownstreamServer({ host, port });
+  console.log(
+    `[Downstream] Mutating finance boundary listening at ${handle.url}`
+  );
+}

@@ -1,6 +1,15 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startRpasServer, type RpasServerHandle } from "../../server/rpasServer.mjs";
+import { issueSessionToken } from "../../server/cryptoTokens.mjs";
+import {
+  startDownstreamServer,
+  type DownstreamServerHandle,
+} from "../../server/downstreamServer.mjs";
+import {
+  DEV_SESSION_SECRET,
+  startRpasServer,
+  type RpasServerHandle,
+} from "../../server/rpasServer.mjs";
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
 import {
   HttpRpasTransport,
@@ -8,43 +17,168 @@ import {
 } from "../runtime/rpasClient";
 import { executeScenario } from "../scenarios/demoScenarios";
 
-describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
+describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream API", () => {
   let server: RpasServerHandle;
+  let highAssuranceToken: string;
+  let lowAssuranceToken: string;
 
   beforeAll(async () => {
     server = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    highAssuranceToken = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      DEV_SESSION_SECRET
+    );
+    lowAssuranceToken = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "low",
+      },
+      DEV_SESSION_SECRET
+    );
   });
 
   afterAll(async () => {
     await server.close();
   });
 
-  it("exposes /healthz and authorizes radix -> fluent swap over real HTTP", async () => {
-    const healthRes = await fetch(`${server.url}/healthz`);
-    expect(healthRes.status).toBe(200);
-    expect(await healthRes.json()).toEqual({
-      status: "ok",
-      service: "rpas-boundary",
+  it("exposes /healthz and mutates downstream invoice ledger only with signed RPAS decision", async () => {
+    const downstream: DownstreamServerHandle = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
     });
+    try {
+      const healthRes = await fetch(`${server.url}/healthz`);
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({
+        status: "ok",
+        service: "rpas-boundary",
+      });
 
-    const client = new RpasBoundaryClient(new HttpRpasTransport(server.url), {
-      timeoutMs: 3000,
-    });
-    const res = await executeScenario("radix-to-fluent-allow", {
-      rpasClient: client,
-    });
+      const initialInvoice = await (
+        await fetch(`${downstream.url}/v1/invoices/4821`)
+      ).json();
+      expect(initialInvoice.status).toBe("pending_exception");
 
-    expect(res.activeSnapshot.rpasModeLabel).toContain("HTTP RPAS");
-    expect(res.activeSnapshot.boundaryFailClosed).toBe(false);
-    expect(res.activeSnapshot.decision.verdict).toBe("allow");
-    expect(res.activeSnapshot.activeSlot.fallbackActive).toBe(false);
-    expect(res.activeSnapshot.outcomeEvidence.businessOutcomeStatus).toBe(
-      "achieved"
-    );
+      const client = new RpasBoundaryClient(
+        new HttpRpasTransport(server.url, { downstreamUrl: downstream.url }),
+        { timeoutMs: 3000, sessionToken: highAssuranceToken }
+      );
+      const res = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: client,
+      });
+
+      expect(res.activeSnapshot.rpasModeLabel).toContain("Downstream");
+      expect(res.activeSnapshot.boundaryFailClosed).toBe(false);
+      expect(res.activeSnapshot.decision.verdict).toBe("allow");
+      expect(res.activeSnapshot.decisionToken).toBeTruthy();
+      expect(res.activeSnapshot.downstreamResult?.executed).toBe(true);
+      expect(res.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "approved"
+      );
+      expect(res.activeSnapshot.outcomeEvidence.executionCompletionStatus).toBe(
+        "completed"
+      );
+      expect(res.activeSnapshot.outcomeEvidence.businessOutcomeStatus).toBe(
+        "achieved"
+      );
+
+      const mutatedInvoice = await (
+        await fetch(`${downstream.url}/v1/invoices/4821`)
+      ).json();
+      expect(mutatedInvoice.status).toBe("approved");
+      expect(mutatedInvoice.mutations.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await downstream.close();
+    }
   });
 
-  it("enforces low-assurance deny over HTTP RPAS", async () => {
-    const client = new RpasBoundaryClient(new HttpRpasTransport(server.url));
+  it("records completed execution with businessOutcomeStatus='not_achieved' when downstream ERP hold is active", async () => {
+    const heldDownstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      erpHoldActive: true,
+    });
+    try {
+      const client = new RpasBoundaryClient(
+        new HttpRpasTransport(server.url, { downstreamUrl: heldDownstream.url }),
+        { timeoutMs: 3000, sessionToken: highAssuranceToken }
+      );
+      const res = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: client,
+      });
+
+      expect(res.activeSnapshot.downstreamResult?.executed).toBe(true);
+      expect(res.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "erp_hold"
+      );
+      expect(res.activeSnapshot.outcomeEvidence.executionCompletionStatus).toBe(
+        "completed"
+      );
+      expect(res.activeSnapshot.outcomeEvidence.businessOutcomeStatus).toBe(
+        "not_achieved"
+      );
+    } finally {
+      await heldDownstream.close();
+    }
+  });
+
+  it("rejects unauthenticated requests (401) and fails AXR closed", async () => {
+    const noAuthClient = new RpasBoundaryClient(
+      new HttpRpasTransport(server.url)
+    );
+    const res = await executeScenario("radix-to-fluent-allow", {
+      rpasClient: noAuthClient,
+    });
+
+    expect(res.activeSnapshot.boundaryFailClosed).toBe(true);
+    expect(res.activeSnapshot.decision.verdict).toBe("fail_closed_fallback");
+    expect(res.activeSnapshot.decisionToken).toBeNull();
+    expect(res.activeSnapshot.activeSlot.fallbackActive).toBe(true);
+  });
+
+  it("rejects spoofed caller subject escalation (403) when Bearer token is low assurance", async () => {
+    const validClient = new RpasBoundaryClient(
+      new HttpRpasTransport(server.url),
+      { sessionToken: highAssuranceToken }
+    );
+    const validRun = await executeScenario("radix-to-fluent-allow", {
+      rpasClient: validClient,
+    });
+
+    const spoofRes = await fetch(`${server.url}/v1/rpas/evaluate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${lowAssuranceToken}`,
+      },
+      body: JSON.stringify({
+        experience: validRun.activeSnapshot.experience,
+        manifest: validRun.activeSnapshot.manifest,
+        requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        resourceScope: "urn:fui:finance:invoice:4821",
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        evaluatedStage: "governance_evaluation",
+        policyFixture: { mode: "allow" },
+        nowIso: "2026-12-20T18:01:05Z",
+      }),
+    });
+    expect(spoofRes.status).toBe(403);
+  });
+
+  it("enforces low-assurance deny over authenticated HTTP RPAS", async () => {
+    const client = new RpasBoundaryClient(new HttpRpasTransport(server.url), {
+      sessionToken: lowAssuranceToken,
+    });
     const res = await executeScenario("rpas-deny-low-assurance", {
       rpasClient: client,
     });
@@ -57,6 +191,64 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     );
   });
 
+  it("rejects tampered AuthorizationDecision or missing decisionToken at downstream mutating boundary", async () => {
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+    try {
+      const client = new RpasBoundaryClient(
+        new HttpRpasTransport(server.url),
+        { sessionToken: lowAssuranceToken }
+      );
+      const deniedRun = await executeScenario("rpas-deny-low-assurance", {
+        rpasClient: client,
+      });
+
+      const forgedDecision = {
+        ...deniedRun.activeSnapshot.decision,
+        verdict: "allow",
+        grantedCapabilities: [CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW],
+        fallbackMode: "none",
+      };
+
+      const tamperedRes = await fetch(`${downstream.url}/v1/downstream/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: forgedDecision,
+          decisionToken: deniedRun.activeSnapshot.decisionToken,
+          experience: deniedRun.activeSnapshot.experience,
+          capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+          requestedAction: "approve_invoice_variance",
+          nowIso: "2026-12-20T18:00:01Z",
+        }),
+      });
+      expect(tamperedRes.status).toBe(403);
+
+      const unsignedRes = await fetch(`${downstream.url}/v1/downstream/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: forgedDecision,
+          experience: deniedRun.activeSnapshot.experience,
+          capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+          requestedAction: "approve_invoice_variance",
+          nowIso: "2026-12-20T18:00:01Z",
+        }),
+      });
+      expect(unsignedRes.status).toBe(403);
+
+      const untouchedInvoice = await (
+        await fetch(`${downstream.url}/v1/invoices/4821`)
+      ).json();
+      expect(untouchedInvoice.status).toBe("pending_exception");
+      expect(untouchedInvoice.mutations).toHaveLength(0);
+    } finally {
+      await downstream.close();
+    }
+  });
+
   it("fails closed on AbortController timeout against slow HTTP RPAS", async () => {
     const slowServer = await startRpasServer({
       host: "127.0.0.1",
@@ -66,7 +258,7 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     try {
       const client = new RpasBoundaryClient(
         new HttpRpasTransport(slowServer.url),
-        { timeoutMs: 35 }
+        { timeoutMs: 35, sessionToken: highAssuranceToken }
       );
       const res = await executeScenario("radix-to-fluent-allow", {
         rpasClient: client,
@@ -92,7 +284,8 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     });
     try {
       const client = new RpasBoundaryClient(
-        new HttpRpasTransport(corruptServer.url)
+        new HttpRpasTransport(corruptServer.url),
+        { sessionToken: highAssuranceToken }
       );
       const res = await executeScenario("radix-to-fluent-allow", {
         rpasClient: client,
@@ -113,7 +306,7 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
 
     const client = new RpasBoundaryClient(
       new HttpRpasTransport(unreachableUrl),
-      { timeoutMs: 500 }
+      { timeoutMs: 500, sessionToken: highAssuranceToken }
     );
     const res = await executeScenario("radix-to-fluent-allow", {
       rpasClient: client,
@@ -124,8 +317,10 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     expect(res.activeSnapshot.activeSlot.fallbackActive).toBe(true);
   });
 
-  it("rejects authority-leaking ExperienceInstance with 400 and forged execution with 403", async () => {
-    const client = new RpasBoundaryClient(new HttpRpasTransport(server.url));
+  it("rejects authority-leaking ExperienceInstance (400) and unsigned verification (403)", async () => {
+    const client = new RpasBoundaryClient(new HttpRpasTransport(server.url), {
+      sessionToken: highAssuranceToken,
+    });
     const validRun = await executeScenario("radix-to-fluent-allow", {
       rpasClient: client,
     });
@@ -136,7 +331,10 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     };
     const evalReject = await fetch(`${server.url}/v1/rpas/evaluate`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${highAssuranceToken}`,
+      },
       body: JSON.stringify({
         experience: badExperience,
         manifest: validRun.activeSnapshot.manifest,
@@ -148,12 +346,8 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        decision: {
-          ...validRun.activeSnapshot.decision,
-          verdict: "deny",
-          grantedCapabilities: [],
-          fallbackMode: "accessible_non_sensitive_fallback",
-        },
+        decision: validRun.activeSnapshot.decision,
+        decisionToken: "forged.token.sig",
         experience: validRun.activeSnapshot.experience,
         capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
         requestedAction: "approve_invoice_variance",
@@ -168,7 +362,10 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
   it("enforces Content-Type 415, body-size 413, and non-JSON proxy errors fail closed", async () => {
     const wrongTypeRes = await fetch(`${server.url}/v1/rpas/evaluate`, {
       method: "POST",
-      headers: { "Content-Type": "text/plain" },
+      headers: {
+        "Content-Type": "text/plain",
+        Authorization: `Bearer ${highAssuranceToken}`,
+      },
       body: "{}",
     });
     expect(wrongTypeRes.status).toBe(415);
@@ -181,7 +378,10 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     try {
       const oversizedRes = await fetch(`${smallLimitServer.url}/v1/rpas/evaluate`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${highAssuranceToken}`,
+        },
         body: JSON.stringify({ pad: "x".repeat(256) }),
       });
       expect(oversizedRes.status).toBe(413);
@@ -192,7 +392,10 @@ describe("AXR-POC-001 Out-of-Process HTTP RPAS Boundary", () => {
     const htmlProxyClient = new RpasBoundaryClient({
       modeLabel: "Proxy Error Stub",
       async postJson() {
-        return { status: 403, rawBody: "<html><body>Forbidden Proxy</body></html>" };
+        return {
+          status: 403,
+          rawBody: "<html><body>Forbidden Proxy</body></html>",
+        };
       },
     });
     const res = await executeScenario("radix-to-fluent-allow", {

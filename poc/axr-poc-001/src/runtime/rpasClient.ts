@@ -21,15 +21,27 @@ import {
 
 export interface RpasTransport {
   readonly modeLabel: string;
+  readonly hasDownstreamBoundary?: boolean;
   postJson(
     endpoint: string,
     body: unknown,
-    signal: AbortSignal
+    signal: AbortSignal,
+    headers?: Record<string, string>
   ): Promise<{ status: number; rawBody: string }>;
 }
 
 export interface RpasClientOptions {
   timeoutMs?: number;
+  sessionToken?: string;
+}
+
+export interface DownstreamExecutionResult {
+  executed: boolean;
+  businessOutcomeAchieved: boolean;
+  executionRecordId?: string;
+  invoiceStatus?: string;
+  outcomeSummary: string;
+  boundaryFailClosed: boolean;
 }
 
 function buildFailClosedDecision(
@@ -79,21 +91,35 @@ async function withTimeout<T>(
 
 export class HttpRpasTransport implements RpasTransport {
   readonly modeLabel: string;
+  readonly hasDownstreamBoundary: boolean;
   private readonly baseUrl: string;
+  private readonly downstreamUrl?: string;
 
-  constructor(baseUrl: string) {
+  constructor(baseUrl: string, options: { downstreamUrl?: string } = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
-    this.modeLabel = `HTTP RPAS (${this.baseUrl})`;
+    this.downstreamUrl = options.downstreamUrl?.replace(/\/$/, "");
+    this.hasDownstreamBoundary = Boolean(this.downstreamUrl);
+    this.modeLabel = this.downstreamUrl
+      ? `HTTP RPAS (${this.baseUrl}) + Downstream (${this.downstreamUrl})`
+      : `HTTP RPAS (${this.baseUrl})`;
   }
 
   async postJson(
     endpoint: string,
     body: unknown,
-    signal: AbortSignal
+    signal: AbortSignal,
+    headers: Record<string, string> = {}
   ): Promise<{ status: number; rawBody: string }> {
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+    const targetBase =
+      endpoint.startsWith("/v1/downstream/") && this.downstreamUrl
+        ? this.downstreamUrl
+        : this.baseUrl;
+    const response = await fetch(`${targetBase}${endpoint}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+      },
       body: JSON.stringify(body),
       signal,
     });
@@ -110,6 +136,7 @@ export interface InProcessRpasOptions {
 
 export class InProcessRpasTransport implements RpasTransport {
   readonly modeLabel = "In-Process RPAS Boundary";
+  readonly hasDownstreamBoundary = false;
   private readonly options: InProcessRpasOptions;
 
   constructor(options: InProcessRpasOptions = {}) {
@@ -178,7 +205,13 @@ export class InProcessRpasTransport implements RpasTransport {
       const decision = buildRpasAuthorizationDecision(
         payload as unknown as RpasEvaluationInput
       );
-      return { status: 200, rawBody: JSON.stringify(decision) };
+      return {
+        status: 200,
+        rawBody: JSON.stringify({
+          decision,
+          decisionToken: `in-process-token:${decision.decisionId}`,
+        }),
+      };
     }
 
     if (endpoint === "/v1/rpas/verify-execution") {
@@ -207,10 +240,18 @@ export class InProcessRpasTransport implements RpasTransport {
 export class RpasBoundaryClient {
   readonly transport: RpasTransport;
   readonly timeoutMs: number;
+  private readonly sessionToken?: string;
 
   constructor(transport: RpasTransport, options: RpasClientOptions = {}) {
     this.transport = transport;
     this.timeoutMs = options.timeoutMs ?? 2000;
+    this.sessionToken = options.sessionToken;
+  }
+
+  private authHeaders(): Record<string, string> {
+    return this.sessionToken
+      ? { Authorization: `Bearer ${this.sessionToken}` }
+      : {};
   }
 
   async checkContextExposure(params: {
@@ -225,7 +266,12 @@ export class RpasBoundaryClient {
   }> {
     try {
       const res = await withTimeout(this.timeoutMs, (signal) =>
-        this.transport.postJson("/v1/rpas/context-exposure", params, signal)
+        this.transport.postJson(
+          "/v1/rpas/context-exposure",
+          params,
+          signal,
+          this.authHeaders()
+        )
       );
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`HTTP ${res.status}`);
@@ -270,7 +316,12 @@ export class RpasBoundaryClient {
   }> {
     try {
       const res = await withTimeout(this.timeoutMs, (signal) =>
-        this.transport.postJson("/v1/rpas/capability-discovery", params, signal)
+        this.transport.postJson(
+          "/v1/rpas/capability-discovery",
+          params,
+          signal,
+          this.authHeaders()
+        )
       );
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`HTTP ${res.status}`);
@@ -312,18 +363,34 @@ export class RpasBoundaryClient {
 
   async evaluateGovernance(input: RpasEvaluationInput): Promise<{
     decision: AuthorizationDecision;
+    decisionToken: string | null;
     boundaryFailClosed: boolean;
     boundaryError?: string;
   }> {
     try {
       const res = await withTimeout(this.timeoutMs, (signal) =>
-        this.transport.postJson("/v1/rpas/evaluate", input, signal)
+        this.transport.postJson(
+          "/v1/rpas/evaluate",
+          input,
+          signal,
+          this.authHeaders()
+        )
       );
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`HTTP ${res.status}`);
       }
-      const rawObj = parseContractJson(res.rawBody);
-      const decision = validateAuthorizationDecision(rawObj);
+      const rawObj = parseContractJson(res.rawBody) as Record<string, unknown>;
+      const decisionPayload =
+        rawObj && typeof rawObj === "object" && "decision" in rawObj
+          ? rawObj.decision
+          : rawObj;
+      const decisionToken =
+        rawObj &&
+        typeof rawObj === "object" &&
+        typeof rawObj.decisionToken === "string"
+          ? rawObj.decisionToken
+          : null;
+      const decision = validateAuthorizationDecision(decisionPayload);
       if (
         decision.correlationId !== input.experience.correlationId ||
         decision.experienceId !== input.experience.experienceId
@@ -332,12 +399,13 @@ export class RpasBoundaryClient {
           "RPAS returned AuthorizationDecision with mismatched correlation or experienceId"
         );
       }
-      return { decision, boundaryFailClosed: false };
+      return { decision, decisionToken, boundaryFailClosed: false };
     } catch (err) {
       const reason =
         err instanceof Error ? err.message : "RPAS evaluation failed";
       return {
         decision: buildFailClosedDecision(input, reason),
+        decisionToken: null,
         boundaryFailClosed: true,
         boundaryError: reason,
       };
@@ -346,6 +414,7 @@ export class RpasBoundaryClient {
 
   async verifyExecution(params: {
     decision: AuthorizationDecision | null;
+    decisionToken?: string | null;
     experience: ExperienceInstance;
     capabilityId: NormalizedCapabilityId;
     requestedAction: string;
@@ -396,6 +465,75 @@ export class RpasBoundaryClient {
           err instanceof Error
             ? `RPAS execution boundary failed closed: ${err.message}`
             : "RPAS execution boundary unreachable (fail-closed)",
+        boundaryFailClosed: true,
+      };
+    }
+  }
+
+  async executeDownstream(params: {
+    decision: AuthorizationDecision;
+    decisionToken: string | null;
+    experience: ExperienceInstance;
+    capabilityId: NormalizedCapabilityId;
+    requestedAction: string;
+    nowIso: string;
+  }): Promise<DownstreamExecutionResult> {
+    if (!this.transport.hasDownstreamBoundary) {
+      return {
+        executed: true,
+        businessOutcomeAchieved: true,
+        outcomeSummary: "In-process execution completed (no remote downstream).",
+        boundaryFailClosed: false,
+      };
+    }
+    try {
+      const res = await withTimeout(this.timeoutMs, (signal) =>
+        this.transport.postJson("/v1/downstream/execute", params, signal)
+      );
+      const parsed = parseContractJson(res.rawBody) as {
+        executed?: unknown;
+        businessOutcomeAchieved?: unknown;
+        executionRecordId?: unknown;
+        invoiceStatus?: unknown;
+        outcomeSummary?: unknown;
+        reason?: unknown;
+      };
+      if (res.status !== 200 || parsed.executed !== true) {
+        return {
+          executed: false,
+          businessOutcomeAchieved: false,
+          outcomeSummary:
+            typeof parsed.reason === "string"
+              ? parsed.reason
+              : `Downstream rejected execution (HTTP ${res.status})`,
+          boundaryFailClosed: res.status !== 403,
+        };
+      }
+      return {
+        executed: true,
+        businessOutcomeAchieved: parsed.businessOutcomeAchieved === true,
+        executionRecordId:
+          typeof parsed.executionRecordId === "string"
+            ? parsed.executionRecordId
+            : undefined,
+        invoiceStatus:
+          typeof parsed.invoiceStatus === "string"
+            ? parsed.invoiceStatus
+            : undefined,
+        outcomeSummary:
+          typeof parsed.outcomeSummary === "string"
+            ? parsed.outcomeSummary
+            : "Downstream execution completed.",
+        boundaryFailClosed: false,
+      };
+    } catch (err) {
+      return {
+        executed: false,
+        businessOutcomeAchieved: false,
+        outcomeSummary:
+          err instanceof Error
+            ? `Downstream boundary failed closed: ${err.message}`
+            : "Downstream boundary unreachable (fail-closed)",
         boundaryFailClosed: true,
       };
     }

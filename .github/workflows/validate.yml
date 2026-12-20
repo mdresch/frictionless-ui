@@ -39,7 +39,10 @@ jobs:
 
       - name: Verify schema-generated TypeScript types, server syntax, typecheck, tests, and build
         run: |
+          node --check poc/axr-poc-001/server/cryptoTokens.mjs
+          node --check poc/axr-poc-001/server/httpUtils.mjs
           node --check poc/axr-poc-001/server/rpasServer.mjs
+          node --check poc/axr-poc-001/server/downstreamServer.mjs
           npm --prefix poc/axr-poc-001 run codegen:check
           npm --prefix poc/axr-poc-001 run typecheck
           npm --prefix poc/axr-poc-001 test
