@@ -169,3 +169,57 @@ export async function startStaticJwksServer(initialKeys = [], options = {}) {
     },
   };
 }
+
+export async function startStaticClassifierServer(initialHandler, options = {}) {
+  const host = options.host ?? "127.0.0.1";
+  const port = options.port ?? 0;
+  let handler = initialHandler;
+  const requests = [];
+
+  const server = http.createServer(async (req, res) => {
+    if (handlePreflight(req, res)) {
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/stage1/classify") {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const rawText = Buffer.concat(chunks).toString("utf8");
+      let body = null;
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        body = rawText;
+      }
+      requests.push({ headers: { ...req.headers }, body });
+      const result = await handler({ headers: req.headers, body });
+      const status = result.status ?? 200;
+      const contentType =
+        result.contentType ?? "application/json; charset=utf-8";
+      const responseText =
+        typeof result.rawBody === "string"
+          ? result.rawBody
+          : JSON.stringify(result.json ?? {});
+      res.writeHead(status, {
+        "Content-Type": contentType,
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      });
+      res.end(responseText);
+      return;
+    }
+    sendJson(res, 404, { error: "Not found" });
+  });
+
+  const handle = await listenHttpServer(server, host, port);
+  return {
+    ...handle,
+    classifyUrl: `${handle.url}/v1/stage1/classify`,
+    requests,
+    setHandler(nextHandler) {
+      handler = nextHandler;
+    },
+  };
+}

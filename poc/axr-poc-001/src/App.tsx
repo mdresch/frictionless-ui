@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { SupportedProviderId } from "./catalog/providerManifests";
 import { ProviderSurfaceRenderer } from "./adapters/ProviderSurfaceRenderer";
+import { createHttpStage1Classifier } from "./runtime/intentIntake";
 import {
   HttpRpasTransport,
   InProcessRpasTransport,
@@ -80,6 +81,12 @@ export const App: React.FC = () => {
   const [rawPrompt, setRawPrompt] = useState(
     "Approve invoice #4821 amount variance"
   );
+  const [stage1ClassifierMode, setStage1ClassifierMode] = useState<
+    "regex" | "http"
+  >("regex");
+  const [classifierEndpointUrl, setClassifierEndpointUrl] = useState(
+    "http://127.0.0.1:4182/v1/stage1/classify"
+  );
   const [oidcBearerToken, setOidcBearerToken] = useState("");
   const [authFailureMessage, setAuthFailureMessage] = useState<string | null>(
     null
@@ -137,11 +144,20 @@ export const App: React.FC = () => {
         setAuthFailureMessage(nextAuthFailure);
       }
 
+      const stage1Classifier =
+        scenarioId === "probabilistic-prompt-intake" &&
+        stage1ClassifierMode === "http"
+          ? createHttpStage1Classifier({
+              endpointUrl: classifierEndpointUrl,
+            })
+          : undefined;
+
       const nextResult = await executeScenario(scenarioId, {
         recollectedExpiredContext,
         rpasClient: client,
         rawPrompt,
         promptProviderId,
+        stage1Classifier,
       });
       if (!cancelled) {
         setResult(nextResult);
@@ -157,6 +173,8 @@ export const App: React.FC = () => {
     recollectedExpiredContext,
     boundaryMode,
     rawPrompt,
+    stage1ClassifierMode,
+    classifierEndpointUrl,
     oidcBearerToken,
     httpRetryNonce,
   ]);
@@ -381,6 +399,93 @@ export const App: React.FC = () => {
               </button>
             ))}
           </div>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 8,
+              marginTop: 12,
+              paddingTop: 10,
+              borderTop: "1px solid #e2e8f0",
+            }}
+          >
+            <span style={{ fontSize: 12, fontWeight: 600, color: "#334155" }}>
+              Stage 1 Classifier:
+            </span>
+            <button
+              type="button"
+              aria-pressed={stage1ClassifierMode === "regex"}
+              onClick={() => setStage1ClassifierMode("regex")}
+              style={{
+                padding: "4px 8px",
+                fontSize: 12,
+                borderRadius: 4,
+                border:
+                  stage1ClassifierMode === "regex"
+                    ? "2px solid #0f766e"
+                    : "1px solid #cbd5e1",
+                background:
+                  stage1ClassifierMode === "regex" ? "#f0fdfa" : "#ffffff",
+                color: stage1ClassifierMode === "regex" ? "#115e59" : "#334155",
+                fontWeight: stage1ClassifierMode === "regex" ? 600 : 500,
+                cursor: "pointer",
+              }}
+            >
+              Regex Fixture (Default)
+            </button>
+            <button
+              type="button"
+              aria-pressed={stage1ClassifierMode === "http"}
+              onClick={() => setStage1ClassifierMode("http")}
+              style={{
+                padding: "4px 8px",
+                fontSize: 12,
+                borderRadius: 4,
+                border:
+                  stage1ClassifierMode === "http"
+                    ? "2px solid #0f766e"
+                    : "1px solid #cbd5e1",
+                background:
+                  stage1ClassifierMode === "http" ? "#f0fdfa" : "#ffffff",
+                color: stage1ClassifierMode === "http" ? "#115e59" : "#334155",
+                fontWeight: stage1ClassifierMode === "http" ? 600 : 500,
+                cursor: "pointer",
+              }}
+            >
+              HTTP Classifier Proxy
+            </button>
+          </div>
+          {stage1ClassifierMode === "http" && (
+            <div style={{ marginTop: 8 }}>
+              <label
+                htmlFor="stage1-classifier-url-input"
+                style={{
+                  display: "block",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  marginBottom: 4,
+                  color: "#334155",
+                }}
+              >
+                Stage 1 HTTP Classifier URL:
+              </label>
+              <input
+                id="stage1-classifier-url-input"
+                type="text"
+                value={classifierEndpointUrl}
+                onChange={(e) => setClassifierEndpointUrl(e.target.value)}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "6px 10px",
+                  borderRadius: 6,
+                  border: "1px solid #94a3b8",
+                  fontSize: 12,
+                }}
+              />
+            </div>
+          )}
         </section>
       )}
 
@@ -503,6 +608,27 @@ export const App: React.FC = () => {
                   (boundaryFailClosed=
                   <code>{String(activeSnapshot.boundaryFailClosed)}</code>)
                 </dd>
+                {activeSnapshot.stage1Classifier && (
+                  <>
+                    <dt style={{ fontWeight: 600 }}>
+                      Stage 1 Classifier (Intent Boundary)
+                    </dt>
+                    <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
+                      <code>
+                        {activeSnapshot.stage1Classifier.classifierName}
+                      </code>{" "}
+                      (classifierFailed=
+                      <code>
+                        {String(activeSnapshot.stage1Classifier.classifierFailed)}
+                      </code>
+                      , timedOut=
+                      <code>
+                        {String(activeSnapshot.stage1Classifier.timedOut)}
+                      </code>
+                      )
+                    </dd>
+                  </>
+                )}
                 <dt style={{ fontWeight: 600 }}>Active Provider &amp; Slot</dt>
                 <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
                   {activeSnapshot.activeSlot.providerId} /{" "}

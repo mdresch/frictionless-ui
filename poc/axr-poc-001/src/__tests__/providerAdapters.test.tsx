@@ -143,7 +143,9 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
 
   it("surfaces explicit fail-closed state when /v1/auth/dev-session returns 403 or 501 without falling back to in-process", async () => {
     let devSessionStatus = 403;
-    let sawBearerToken: string | null = null;
+    const sawBearerTokens: string[] = [];
+    let sawEvaluateForBearer = false;
+    let sawVerifyAfterBearer = false;
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (input, init) => {
@@ -170,7 +172,19 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
         }
 
         const headers = new Headers(init?.headers);
-        sawBearerToken = headers.get("Authorization");
+        const authHeader = headers.get("Authorization");
+        if (authHeader) {
+          sawBearerTokens.push(authHeader);
+        }
+        if (
+          url.endsWith("/v1/rpas/evaluate") &&
+          authHeader === "Bearer eyJtest.oidc.token"
+        ) {
+          sawEvaluateForBearer = true;
+        }
+        if (sawEvaluateForBearer && url.endsWith("/v1/rpas/verify-execution")) {
+          sawVerifyAfterBearer = true;
+        }
         return new Response(
           JSON.stringify({ error: "Missing or rejected Bearer token" }),
           {
@@ -219,8 +233,122 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
 
       await vi.waitFor(() => {
         expect(screen.queryByRole("alert")).toBeNull();
-        expect(sawBearerToken).toBe("Bearer eyJtest.oidc.token");
+        expect(sawBearerTokens).toContain("Bearer eyJtest.oidc.token");
+        expect(sawEvaluateForBearer).toBe(true);
+        expect(sawVerifyAfterBearer).toBe(true);
       });
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        /Fluent UI Accessible Fallback/i
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("wires Scenario 8 HTTP Classifier Proxy input and fails closed on classifier errors or duplicate keys", async () => {
+    const observedClassifierAuthHeaders: Array<string | null> = [];
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        const headers = new Headers(init?.headers);
+        if (url.includes("/v1/stage1/")) {
+          observedClassifierAuthHeaders.push(headers.get("Authorization"));
+        }
+
+        if (url.endsWith("/v1/stage1/dup")) {
+          return new Response(
+            '{"intent":{"intentId":"i","goal":"g","actionClass":"approve","interpretationMode":"probabilistic","interpretationConfidence":0.95},"candidateCapabilityId":"cap.governance.exception-review","candidateCapabilityId":"cap.governance.exception-review","suggestedAction":"approve_invoice_variance","resourceScope":"urn:fui:finance:invoice:4821","requiresClarification":false}',
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }
+          );
+        }
+
+        if (url.endsWith("/v1/stage1/fail")) {
+          return new Response(JSON.stringify({ error: "Model gateway 502" }), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
+        return new Response(
+          JSON.stringify({
+            intent: {
+              intentId: "intent-ui-http-classifier",
+              goal: "Approve variance via HTTP classifier",
+              actionClass: "approve",
+              interpretationMode: "probabilistic",
+              interpretationConfidence: 0.91,
+            },
+            candidateCapabilityId: "cap.governance.exception-review",
+            suggestedAction: "approve_invoice_variance",
+            resourceScope: "urn:fui:finance:invoice:4821",
+            requiresClarification: false,
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }
+        );
+      });
+
+    try {
+      render(<App />);
+      await screen.findByText(/Fluent UI Governance Exception Review/i);
+
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /8\. Stage 1 Probabilistic Intent Intake/i,
+        })
+      );
+      expect(
+        await screen.findByText(/regex-stage1-fixture/i)
+      ).toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /HTTP Classifier Proxy/i })
+      );
+
+      const urlInput = screen.getByLabelText(/Stage 1 HTTP Classifier URL/i);
+      expect(urlInput).toHaveValue("http://127.0.0.1:4182/v1/stage1/classify");
+      expect(
+        await screen.findByText(/http-stage1-classifier/i)
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(/Fluent UI Governance Exception Review/i)
+      ).toBeInTheDocument();
+      expect(observedClassifierAuthHeaders.length).toBeGreaterThanOrEqual(1);
+      expect(
+        observedClassifierAuthHeaders.every((auth) => auth === null)
+      ).toBe(true);
+
+      fireEvent.change(urlInput, {
+        target: { value: "http://127.0.0.1:4182/v1/stage1/dup" },
+      });
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        /Fluent UI Accessible Fallback/i
+      );
+      expect(screen.getByLabelText(/Contract Telemetry/i)).toHaveTextContent(
+        /classifierFailed=true/i
+      );
+
+      fireEvent.change(urlInput, {
+        target: { value: "http://127.0.0.1:4182/v1/stage1/fail" },
+      });
+
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        /Fluent UI Accessible Fallback/i
+      );
+      expect(screen.getByLabelText(/Contract Telemetry/i)).toHaveTextContent(
+        /classifierFailed=true/i
+      );
     } finally {
       fetchSpy.mockRestore();
     }

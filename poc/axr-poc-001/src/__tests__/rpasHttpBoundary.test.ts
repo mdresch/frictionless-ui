@@ -9,7 +9,10 @@ import {
   mapOidcClaimsToAssuranceLevel,
   signDecisionToken,
 } from "../../server/cryptoTokens.mjs";
-import { startStaticJwksServer } from "../../server/httpUtils.mjs";
+import {
+  startStaticClassifierServer,
+  startStaticJwksServer,
+} from "../../server/httpUtils.mjs";
 import {
   createPgCheckpointStore,
   createRedisCheckpointStore,
@@ -37,7 +40,9 @@ import { verifyOutcomeEvidenceDigest } from "../contracts/validators";
 import {
   resumeFromContinuityHandoff,
   runAxrPipeline,
+  runAxrPipelineFromPrompt,
 } from "../runtime/axrRuntime";
+import { createHttpStage1Classifier } from "../runtime/intentIntake";
 import { HttpDurableCheckpointClient } from "../runtime/durableStore";
 import {
   HttpRpasTransport,
@@ -1943,6 +1948,180 @@ describe("AXR-POC-001 v0.5 Step 1: Managed SQLite & Pluggable Checkpoint/Replay 
       await pgDs.close();
       await redisRpas.close();
       await redisDs.close();
+    }
+  });
+});
+
+describe("AXR-POC-001 v0.5 Step 2: Stage 1 HTTP Classifier Boundary Integration", () => {
+  it("integrates loopback HTTP classifier with RPAS/Downstream without leaking Bearer tokens and fails closed on errors", async () => {
+    const rpas = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpas.url}/.well-known/jwks.json`,
+    });
+    const classifierServer = await startStaticClassifierServer(
+      async ({ body }) => {
+        const req = body as { rawPrompt?: string };
+        return {
+          status: 200,
+          json: {
+            intent: {
+              intentId: "intent-http-loopback-approve",
+              goal: String(req.rawPrompt ?? "Approve variance"),
+              actionClass: "approve",
+              interpretationMode: "probabilistic",
+              interpretationConfidence: 0.92,
+            },
+            candidateCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+            suggestedAction: "approve_invoice_variance",
+            resourceScope: "urn:fui:finance:invoice:4821",
+            requiresClarification: false,
+          },
+        };
+      }
+    );
+
+    const token = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      DEV_SESSION_SECRET
+    );
+    const rpasClient = new RpasBoundaryClient(
+      new HttpRpasTransport(rpas.url, { downstreamUrl: downstream.url }),
+      { sessionToken: token }
+    );
+    const httpClassifier = createHttpStage1Classifier({
+      endpointUrl: classifierServer.classifyUrl,
+      model: "loopback-test-classifier",
+      headers: {
+        Authorization: "Bearer must-never-be-sent",
+        Cookie: "sid=must-never-be-sent",
+      },
+    });
+
+    try {
+      const okRes = await executeScenario("probabilistic-prompt-intake", {
+        rpasClient,
+        rawPrompt: "Please settle vendor variance #4821",
+        stage1Classifier: httpClassifier,
+      });
+      expect(okRes.activeSnapshot.stageTrace[0]?.status).toBe("passed");
+      expect(okRes.activeSnapshot.decision.verdict).toBe("allow");
+      expect(okRes.activeSnapshot.downstreamResult?.executed).toBe(true);
+      expect(okRes.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "approved"
+      );
+      expect(classifierServer.requests).toHaveLength(1);
+      const sentHeaders = classifierServer.requests[0].headers;
+      expect(sentHeaders.authorization).toBeUndefined();
+      expect(sentHeaders.cookie).toBeUndefined();
+      expect(
+        Object.keys(sentHeaders).some((k) =>
+          k.toLowerCase().startsWith("x-rpas-")
+        )
+      ).toBe(false);
+
+      const manifests = getValidatedManifests();
+      const basePromptInput = {
+        rawPrompt: "Approve invoice #4821 amount variance",
+        experienceId: "exp-http-clf-fail",
+        correlationId: "corr-http-clf-fail",
+        durableStateRef: "state-http-clf-fail",
+        manifest: manifests["fluent-ui"],
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human" as const,
+          assuranceLevel: "high" as const,
+        },
+        policyFixture: { mode: "allow" as const },
+        rpasClient,
+        classifier: httpClassifier,
+        classifierTimeoutMs: 40,
+        nowIso: "2026-12-20T18:03:00Z",
+      };
+
+      const failureModes: Array<{
+        handler: Parameters<typeof classifierServer.setHandler>[0];
+        expectTimedOut?: boolean;
+      }> = [
+        {
+          handler: () => ({
+            status: 200,
+            rawBody:
+              '{"intent":{"intentId":"i","goal":"Approve","actionClass":"approve","interpretationMode":"probabilistic","interpretationConfidence":0.95},"candidateCapabilityId":"cap.governance.exception-review","candidateCapabilityId":"cap.governance.exception-review","suggestedAction":"approve_invoice_variance","resourceScope":"urn:fui:finance:invoice:4821","requiresClarification":false}',
+          }),
+        },
+        {
+          handler: () => ({
+            status: 502,
+            json: { error: "Upstream model unavailable" },
+          }),
+        },
+        {
+          handler: () => ({
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            rawBody: "<html><body>Bad Gateway Proxy</body></html>",
+          }),
+        },
+        {
+          handler: () => ({
+            status: 200,
+            json: {
+              intent: {
+                intentId: "i",
+                goal: "Approve",
+                actionClass: "approve",
+                interpretationMode: "deterministic",
+                interpretationConfidence: 0.95,
+              },
+              candidateCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+              suggestedAction: "approve_invoice_variance",
+              resourceScope: "urn:fui:finance:invoice:4821",
+              requiresClarification: false,
+            },
+          }),
+        },
+        {
+          handler: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            return { status: 200, json: {} };
+          },
+          expectTimedOut: true,
+        },
+      ];
+
+      for (const mode of failureModes) {
+        classifierServer.setHandler(mode.handler);
+        const failSnap = await runAxrPipelineFromPrompt(basePromptInput);
+        expect(failSnap.stageTrace[0]?.status).toBe("blocked_fail_closed");
+        expect(failSnap.boundaryFailClosed).toBe(true);
+        expect(failSnap.stage1Classifier?.classifierFailed).toBe(true);
+        if (mode.expectTimedOut) {
+          expect(failSnap.stage1Classifier?.timedOut).toBe(true);
+        }
+        expect(failSnap.activeSlot.fallbackActive).toBe(true);
+        expect(failSnap.decision.grantedCapabilities).toEqual([]);
+      }
+
+      // Downstream ledger only recorded the 1 initial legitimate mutation.
+      const invoice = await (
+        await fetch(`${downstream.url}/v1/invoices/4821`)
+      ).json();
+      expect(invoice.mutations).toHaveLength(1);
+    } finally {
+      await classifierServer.close();
+      await downstream.close();
+      await rpas.close();
     }
   });
 });

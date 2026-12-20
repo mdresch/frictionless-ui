@@ -3,6 +3,7 @@ import {
   CAPABILITY_IDS,
   type NormalizedCapabilityId,
 } from "../catalog/capabilityCatalog";
+import { parseContractJson } from "../contracts/jsonGuard.mjs";
 import type { ActionClass } from "../generated/contracts";
 
 export const DEFAULT_CLASSIFIER_TIMEOUT_MS = 1500;
@@ -223,6 +224,119 @@ export const RegexStage1Classifier: Stage1IntentClassifier = {
     return parseProbabilisticIntent(rawPrompt);
   },
 };
+
+export interface HttpStage1ClassifierOptions {
+  endpointUrl: string;
+  model?: string;
+  headers?: Record<string, string>;
+  maxResponseBytes?: number;
+  fetchFn?: typeof fetch;
+  name?: string;
+}
+
+const DISALLOWED_CLASSIFIER_HEADER_PATTERN =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie|x-rpas-.*)$/i;
+
+function sanitizeClassifierHeaders(
+  customHeaders?: Record<string, string>
+): Record<string, string> {
+  const safeHeaders: Record<string, string> = {};
+  if (customHeaders) {
+    for (const [key, value] of Object.entries(customHeaders)) {
+      if (!DISALLOWED_CLASSIFIER_HEADER_PATTERN.test(key.trim())) {
+        safeHeaders[key] = value;
+      }
+    }
+  }
+  safeHeaders["Content-Type"] = "application/json";
+  safeHeaders["Accept"] = "application/json";
+  return safeHeaders;
+}
+
+/**
+ * External HTTP JSON-schema Stage 1 intent classifier adapter.
+ * Enforces strict Content-Type, response status, duplicate-key rejection via
+ * `parseContractJson`, and refuses forwarding RPAS/OIDC Bearer or Cookie headers.
+ */
+export function createHttpStage1Classifier(
+  options: HttpStage1ClassifierOptions
+): Stage1IntentClassifier {
+  const endpointUrl = String(options.endpointUrl ?? "").trim();
+  const maxResponseBytes = options.maxResponseBytes ?? 64 * 1024;
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const name = options.name ?? "http-stage1-classifier";
+
+  return {
+    name,
+    async classify(rawPrompt, { signal }) {
+      if (signal.aborted) {
+        throw signal.reason ?? new Error("Stage 1 HTTP classifier aborted");
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(endpointUrl);
+      } catch {
+        throw new Error(`Invalid Stage 1 classifier URL '${endpointUrl}'`);
+      }
+      if (
+        parsedUrl.protocol !== "http:" &&
+        parsedUrl.protocol !== "https:"
+      ) {
+        throw new Error(
+          `Disallowed Stage 1 classifier protocol '${parsedUrl.protocol}'`
+        );
+      }
+
+      const headers = sanitizeClassifierHeaders(options.headers);
+      const requestBody = {
+        contractId: "AXR-CONTRACT-001",
+        contractVersion: "0.2",
+        stage: "intent_resolution",
+        requiredInterpretationMode: "probabilistic",
+        allowedCapabilityIds: Object.values(CAPABILITY_IDS),
+        allowedActionClasses: Object.keys(ACTION_CLASS_RANK),
+        rawPrompt,
+        ...(options.model ? { model: options.model } : {}),
+      };
+
+      const response = await fetchFn(parsedUrl.toString(), {
+        method: "POST",
+        headers,
+        body: JSON.stringify(requestBody),
+        signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `HTTP Stage 1 classifier failed with HTTP ${response.status}`
+        );
+      }
+
+      const rawContentType = String(
+        response.headers?.get("content-type") ?? ""
+      );
+      const mediaType = rawContentType.split(";")[0].trim().toLowerCase();
+      if (mediaType !== "application/json") {
+        throw new Error(
+          `HTTP Stage 1 classifier returned unsupported Content-Type '${
+            mediaType || "none"
+          }'`
+        );
+      }
+
+      const rawBody = await response.text();
+      const byteLength = new TextEncoder().encode(rawBody).length;
+      if (!rawBody.trim() || byteLength > maxResponseBytes) {
+        throw new Error(
+          `HTTP Stage 1 classifier body empty or exceeded ${maxResponseBytes} bytes`
+        );
+      }
+
+      return parseContractJson(rawBody);
+    },
+  };
+}
 
 /**
  * Strictly validates untrusted classifier output. Any injected authority key,

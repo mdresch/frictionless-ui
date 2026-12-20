@@ -15,6 +15,7 @@ import {
 import { runAxrPipelineFromPrompt } from "../runtime/axrRuntime";
 import {
   RegexStage1Classifier,
+  createHttpStage1Classifier,
   parseProbabilisticIntent,
   resolveStage1IntentWithClassifier,
   type Stage1IntentClassifier,
@@ -659,6 +660,211 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     expect(directRes.requiresClarification).toBe(false);
     expect(directRes.candidateCapabilityId).toBe(
       CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW
+    );
+  });
+
+  it("enforces duplicate-key, Content-Type, auth-header stripping, and fail-closed guards on createHttpStage1Classifier", async () => {
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: Record<string, unknown> = {};
+
+    const okClassifier = createHttpStage1Classifier({
+      endpointUrl: "https://classifier.fui.test/v1/stage1/classify",
+      model: "fui-classifier-v1",
+      headers: {
+        Authorization: "Bearer must-be-stripped",
+        "Proxy-Authorization": "Basic must-be-stripped",
+        Cookie: "session=must-be-stripped",
+        "X-Rpas-Secret": "must-be-stripped",
+        "X-Request-Trace": "allowed-non-auth-header",
+      },
+      async fetchFn(url, init) {
+        expect(url).toBe("https://classifier.fui.test/v1/stage1/classify");
+        capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        return new Response(
+          JSON.stringify({
+            intent: {
+              intentId: "intent-http-audit",
+              goal: "Inspect audit ledger via HTTP classifier",
+              actionClass: "read",
+              interpretationMode: "probabilistic",
+              interpretationConfidence: 0.93,
+            },
+            candidateCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+            suggestedAction: "query_audit_entries",
+            resourceScope: "urn:fui:audit:ledger:read",
+            requiresClarification: false,
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          }
+        );
+      },
+    });
+
+    const okRes = await resolveStage1IntentWithClassifier({
+      rawPrompt: "Show compliance ledger",
+      classifier: okClassifier,
+    });
+    expect(okRes.requiresClarification).toBe(false);
+    expect(okRes.classifierFailed).toBe(false);
+    expect(okRes.candidateCapabilityId).toBe(CAPABILITY_IDS.AUDIT_TRAIL);
+    expect(capturedBody.requiredInterpretationMode).toBe("probabilistic");
+    expect(capturedBody.model).toBe("fui-classifier-v1");
+    expect(capturedHeaders.Authorization).toBeUndefined();
+    expect(capturedHeaders["Proxy-Authorization"]).toBeUndefined();
+    expect(capturedHeaders.Cookie).toBeUndefined();
+    expect(capturedHeaders["X-Rpas-Secret"]).toBeUndefined();
+    expect(capturedHeaders["X-Request-Trace"]).toBe("allowed-non-auth-header");
+
+    // Reject duplicate JSON keys, HTTP errors, HTML proxy bodies, invalid protocols, and timeouts.
+    const failingResponses: Array<{
+      label: string;
+      endpointUrl?: string;
+      response?: () => Response;
+    }> = [
+      {
+        label: "duplicate-keys",
+        response: () =>
+          new Response(
+            '{"intent":{"intentId":"x","goal":"g","actionClass":"read","interpretationMode":"probabilistic","interpretationConfidence":0.9},"candidateCapabilityId":"cap.audit.trail","candidateCapabilityId":"cap.audit.trail","suggestedAction":"query_audit_entries","resourceScope":"urn:fui:audit:ledger:read","requiresClarification":false}',
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          ),
+      },
+      {
+        label: "http-401",
+        response: () =>
+          new Response(JSON.stringify({ error: "Unauthorized" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }),
+      },
+      {
+        label: "http-502",
+        response: () =>
+          new Response(JSON.stringify({ error: "Bad Gateway" }), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          }),
+      },
+      {
+        label: "html-proxy-body",
+        response: () =>
+          new Response("<html><body>Gateway Error</body></html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          }),
+      },
+      {
+        label: "low-confidence",
+        response: () =>
+          new Response(
+            JSON.stringify({
+              intent: {
+                intentId: "low",
+                goal: "g",
+                actionClass: "read",
+                interpretationMode: "probabilistic",
+                interpretationConfidence: 0.64,
+              },
+              candidateCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+              suggestedAction: "query_audit_entries",
+              resourceScope: "urn:fui:audit:ledger:read",
+              requiresClarification: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          ),
+      },
+      {
+        label: "injected-authority",
+        response: () =>
+          new Response(
+            JSON.stringify({
+              intent: {
+                intentId: "inj",
+                goal: "g",
+                actionClass: "read",
+                interpretationMode: "probabilistic",
+                interpretationConfidence: 0.95,
+              },
+              candidateCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+              suggestedAction: "query_audit_entries",
+              resourceScope: "urn:fui:audit:ledger:read",
+              requiresClarification: false,
+              grantedCapabilities: [CAPABILITY_IDS.AUDIT_TRAIL],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          ),
+      },
+      {
+        label: "deterministic-override",
+        response: () =>
+          new Response(
+            JSON.stringify({
+              intent: {
+                intentId: "det",
+                goal: "g",
+                actionClass: "read",
+                interpretationMode: "deterministic",
+                interpretationConfidence: 0.95,
+              },
+              candidateCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+              suggestedAction: "query_audit_entries",
+              resourceScope: "urn:fui:audit:ledger:read",
+              requiresClarification: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          ),
+      },
+      {
+        label: "disallowed-scheme",
+        endpointUrl: "javascript:alert(1)",
+      },
+    ];
+
+    for (const testCase of failingResponses) {
+      const clf = createHttpStage1Classifier({
+        endpointUrl:
+          testCase.endpointUrl ?? "https://classifier.fui.test/v1/stage1/classify",
+        fetchFn: async () => testCase.response!(),
+      });
+      const res = await resolveStage1IntentWithClassifier({
+        rawPrompt: "Approve invoice #4821 amount variance",
+        classifier: clf,
+      });
+      expect(res.requiresClarification, testCase.label).toBe(true);
+      expect(res.candidateCapabilityId, testCase.label).toBe(
+        CAPABILITY_IDS.ACCESSIBLE_FALLBACK
+      );
+      if (testCase.label !== "low-confidence") {
+        expect(res.classifierFailed, testCase.label).toBe(true);
+      }
+    }
+
+    const slowHttpClassifier = createHttpStage1Classifier({
+      endpointUrl: "https://classifier.fui.test/v1/stage1/classify",
+      fetchFn(_url, init) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new Error("Aborted"));
+          });
+        });
+      },
+    });
+    const timeoutRes = await resolveStage1IntentWithClassifier({
+      rawPrompt: "Approve invoice #4821 amount variance",
+      classifier: slowHttpClassifier,
+      timeoutMs: 25,
+    });
+    expect(timeoutRes.requiresClarification).toBe(true);
+    expect(timeoutRes.classifierFailed).toBe(true);
+    expect(timeoutRes.timedOut).toBe(true);
+    expect(timeoutRes.candidateCapabilityId).toBe(
+      CAPABILITY_IDS.ACCESSIBLE_FALLBACK
     );
   });
 });
