@@ -1,11 +1,20 @@
+import type {
+  Ed25519DecisionKeyPair,
+  PublicEd25519Jwk,
+} from "./cryptoTokens.mjs";
+
 export interface RpasServerOptions {
   host?: string;
   port?: number;
   maxBodyBytes?: number;
   artificialDelayMs?: number;
   corruptedEvaluateBody?: string | null;
+  corruptJwksBody?: string | null;
+  jwksStatusCode?: number;
+  jwksDelayMs?: number;
   sessionSecret?: string;
-  decisionSecret?: string;
+  decisionKeyPair?: Ed25519DecisionKeyPair;
+  extraPublicJwks?: PublicEd25519Jwk[];
   policyMode?: "allow" | "deny" | "indeterminate_outage";
   forceExpiredDecision?: boolean;
   enableDevSessionEndpoint?: boolean;
@@ -15,10 +24,14 @@ export interface RpasServerOptions {
 export interface RpasServerHandle {
   url: string;
   close(): Promise<void>;
+  rotateDecisionKey(
+    nextKeyPair?: Ed25519DecisionKeyPair,
+    options?: { retainPrevious?: boolean }
+  ): { kid: string; publicJwk: PublicEd25519Jwk };
+  getPublicJwks(): { keys: PublicEd25519Jwk[] };
 }
 
 export declare const DEV_SESSION_SECRET: string;
-export declare const DEV_DECISION_SECRET: string;
 
 export declare function startRpasServer(
   options?: RpasServerOptions

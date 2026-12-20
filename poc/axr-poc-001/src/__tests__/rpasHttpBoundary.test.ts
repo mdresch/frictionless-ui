@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { issueSessionToken } from "../../server/cryptoTokens.mjs";
+import {
+  generateDecisionKeyPair,
+  issueSessionToken,
+  signDecisionToken,
+} from "../../server/cryptoTokens.mjs";
 import { createTempCheckpointFile } from "../../server/durableCheckpointStore.mjs";
 import {
   startDownstreamServer,
@@ -59,6 +63,7 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
     const downstream: DownstreamServerHandle = await startDownstreamServer({
       host: "127.0.0.1",
       port: 0,
+      jwksUrl: `${server.url}/.well-known/jwks.json`,
     });
     try {
       const healthRes = await fetch(`${server.url}/healthz`);
@@ -110,6 +115,7 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
     const heldDownstream = await startDownstreamServer({
       host: "127.0.0.1",
       port: 0,
+      jwksUrl: `${server.url}/.well-known/jwks.json`,
       erpHoldActive: true,
     });
     try {
@@ -204,6 +210,7 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
     const downstream = await startDownstreamServer({
       host: "127.0.0.1",
       port: 0,
+      jwksUrl: `${server.url}/.well-known/jwks.json`,
     });
     try {
       const client = new RpasBoundaryClient(
@@ -429,6 +436,7 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
     const downstream = await startDownstreamServer({
       host: "127.0.0.1",
       port: 0,
+      jwksUrl: `${server.url}/.well-known/jwks.json`,
     });
     try {
       const client = new RpasBoundaryClient(
@@ -517,13 +525,16 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
 
   it("persists durableStateRef checkpoints across process restarts without inherited authority", async () => {
     const tempFile = createTempCheckpointFile();
+    const durableKeyPair = generateDecisionKeyPair();
     const downstream = await startDownstreamServer({
       host: "127.0.0.1",
       port: 0,
+      publicJwks: [durableKeyPair.publicJwk],
     });
     const server1 = await startRpasServer({
       host: "127.0.0.1",
       port: 0,
+      decisionKeyPair: durableKeyPair,
       checkpointFilePath: tempFile.filePath,
     });
 
@@ -566,6 +577,7 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
     const server2 = await startRpasServer({
       host: "127.0.0.1",
       port: 0,
+      decisionKeyPair: durableKeyPair,
       checkpointFilePath: tempFile.filePath,
     });
     try {
@@ -616,6 +628,7 @@ describe("AXR-POC-001 Gate 3: Dynamic Evidence Digest & Integrity Verification",
     const downstream = await startDownstreamServer({
       host: "127.0.0.1",
       port: 0,
+      jwksUrl: `${rpas.url}/.well-known/jwks.json`,
     });
 
     try {
@@ -732,6 +745,277 @@ describe("AXR-POC-001 Gate 3: Dynamic Evidence Digest & Integrity Verification",
     } finally {
       await rpas.close();
       await downstream.close();
+    }
+  });
+});
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> {
+  const padded = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const normalized = padded + "=".repeat((4 - (padded.length % 4)) % 4);
+  return JSON.parse(atob(normalized)) as Record<string, unknown>;
+}
+
+function encodeBase64UrlJson(value: unknown): string {
+  return btoa(JSON.stringify(value))
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
+
+describe("AXR-POC-001 v0.4 Step 1: Ed25519 Decision Signing & JWKS Verification", () => {
+  it("serves public-only Ed25519 JWKS, rotates keys without shared secrets, and blocks rogue/downgraded tokens", async () => {
+    const rpas = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpas.url}/.well-known/jwks.json`,
+    });
+
+    try {
+      const jwksRes = await fetch(`${rpas.url}/.well-known/jwks.json`);
+      expect(jwksRes.status).toBe(200);
+      const jwksBody = (await jwksRes.json()) as {
+        keys: Array<Record<string, unknown>>;
+      };
+      expect(jwksBody.keys).toHaveLength(1);
+      const initialKey = jwksBody.keys[0];
+      expect(initialKey.kty).toBe("OKP");
+      expect(initialKey.crv).toBe("Ed25519");
+      expect(initialKey.alg).toBe("EdDSA");
+      expect(initialKey.use).toBe("sig");
+      expect("d" in initialKey).toBe(false);
+
+      const token = issueSessionToken(
+        {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        DEV_SESSION_SECRET
+      );
+      const client = new RpasBoundaryClient(
+        new HttpRpasTransport(rpas.url, { downstreamUrl: downstream.url }),
+        { sessionToken: token }
+      );
+
+      const run1 = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: client,
+      });
+      expect(run1.activeSnapshot.downstreamResult?.executed).toBe(true);
+      const tokenParts = run1.activeSnapshot.decisionToken!.split(".");
+      expect(tokenParts).toHaveLength(3);
+      const header1 = decodeBase64UrlJson(tokenParts[0]);
+      expect(header1.alg).toBe("EdDSA");
+      expect(header1.typ).toBe("AXR");
+      expect(header1.kid).toBe(initialKey.kid);
+
+      // Rogue Ed25519 key pair claiming even the legitimate kid must be rejected.
+      const attackerKey = generateDecisionKeyPair({
+        kid: String(initialKey.kid),
+      });
+      const forgedEdToken = signDecisionToken(
+        run1.activeSnapshot.decision as unknown as Record<string, unknown>,
+        attackerKey
+      );
+      const rogueRes = await fetch(`${downstream.url}/v1/downstream/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: run1.activeSnapshot.decision,
+          decisionToken: forgedEdToken,
+          experience: run1.activeSnapshot.experience,
+          capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+          requestedAction: "approve_invoice_variance",
+          nowIso: "2026-12-20T18:30:00Z",
+        }),
+      });
+      expect(rogueRes.status).toBe(403);
+
+      // Algorithm-downgrade token (HS256 / alg: none) must be rejected before JWKS lookup.
+      const downgradeToken = `${encodeBase64UrlJson({
+        alg: "HS256",
+        typ: "AXR",
+        kid: initialKey.kid,
+      })}.${tokenParts[1]}.invalidsig`;
+      const downgradeRes = await fetch(
+        `${downstream.url}/v1/downstream/execute`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            decision: run1.activeSnapshot.decision,
+            decisionToken: downgradeToken,
+            experience: run1.activeSnapshot.experience,
+            capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+            requestedAction: "approve_invoice_variance",
+            nowIso: "2026-12-20T18:30:01Z",
+          }),
+        }
+      );
+      expect(downgradeRes.status).toBe(403);
+
+      // Rotate RPAS Ed25519 key: downstream refreshes JWKS automatically on unknown kid.
+      const rotated = rpas.rotateDecisionKey(undefined, {
+        retainPrevious: true,
+      });
+      expect(rotated.kid).not.toBe(initialKey.kid);
+      expect(rpas.getPublicJwks().keys).toHaveLength(2);
+
+      const manifests = getValidatedManifests();
+      const run2 = await runAxrPipeline({
+        experienceId: "exp-v04-rotated-key",
+        correlationId: "corr-v04-rotated-key",
+        durableStateRef: "state-v04-rotated-key",
+        manifest: manifests["fluent-ui"],
+        requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        resourceScope: "urn:fui:finance:invoice:4821",
+        intent: {
+          intentId: "intent-rotated-key",
+          goal: "Approve variance after Ed25519 key rotation",
+          actionClass: "approve",
+          interpretationMode: "deterministic",
+        },
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient: client,
+        nowIso: "2026-12-20T18:35:00Z",
+      });
+      expect(run2.downstreamResult?.executed).toBe(true);
+      const header2 = decodeBase64UrlJson(run2.decisionToken!.split(".")[0]);
+      expect(header2.kid).toBe(rotated.kid);
+
+      // Retired key with retainPrevious=false must no longer verify at downstream.
+      const unretainedKey = generateDecisionKeyPair();
+      rpas.rotateDecisionKey(undefined, { retainPrevious: false });
+      const retiredDecisionToken = signDecisionToken(
+        run2.decision as unknown as Record<string, unknown>,
+        unretainedKey
+      );
+      const retiredRes = await fetch(
+        `${downstream.url}/v1/downstream/execute`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            decision: run2.decision,
+            decisionToken: retiredDecisionToken,
+            experience: run2.experience,
+            capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+            requestedAction: "approve_invoice_variance",
+            nowIso: "2026-12-20T18:36:00Z",
+          }),
+        }
+      );
+      expect(retiredRes.status).toBe(403);
+    } finally {
+      await rpas.close();
+      await downstream.close();
+    }
+  });
+
+  it("fails downstream closed when JWKS is unconfigured, times out, returns 503, or leaks private 'd' fields", async () => {
+    const rpas = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    const token = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      DEV_SESSION_SECRET
+    );
+    const validRun = await executeScenario("radix-to-fluent-allow", {
+      rpasClient: new RpasBoundaryClient(new HttpRpasTransport(rpas.url), {
+        sessionToken: token,
+      }),
+    });
+
+    const unconfiguredDownstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+    const rpas503 = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksStatusCode: 503,
+    });
+    const downstream503 = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpas503.url}/.well-known/jwks.json`,
+    });
+    const rpasSlowJwks = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksDelayMs: 250,
+    });
+    const downstreamTimeout = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpasSlowJwks.url}/.well-known/jwks.json`,
+      jwksTimeoutMs: 40,
+    });
+    const rpasLeakyJwks = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      corruptJwksBody: JSON.stringify({
+        keys: [
+          {
+            ...rpas.getPublicJwks().keys[0],
+            d: "leaked-private-scalar",
+          },
+        ],
+      }),
+    });
+    const downstreamLeaky = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpasLeakyJwks.url}/.well-known/jwks.json`,
+    });
+
+    try {
+      const payload = {
+        decision: validRun.activeSnapshot.decision,
+        decisionToken: validRun.activeSnapshot.decisionToken,
+        experience: validRun.activeSnapshot.experience,
+        capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        nowIso: "2026-12-20T18:40:00Z",
+      };
+
+      for (const ds of [
+        unconfiguredDownstream,
+        downstream503,
+        downstreamTimeout,
+        downstreamLeaky,
+      ]) {
+        const res = await fetch(`${ds.url}/v1/downstream/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        expect(res.status).toBe(403);
+        const body = (await res.json()) as { executed: boolean };
+        expect(body.executed).toBe(false);
+      }
+    } finally {
+      await unconfiguredDownstream.close();
+      await downstream503.close();
+      await rpas503.close();
+      await downstreamTimeout.close();
+      await rpasSlowJwks.close();
+      await downstreamLeaky.close();
+      await rpasLeakyJwks.close();
+      await rpas.close();
     }
   });
 });

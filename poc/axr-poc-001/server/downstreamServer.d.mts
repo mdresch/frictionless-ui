@@ -1,8 +1,14 @@
+import type { PublicEd25519Jwk } from "./cryptoTokens.mjs";
+
 export interface DownstreamServerOptions {
   host?: string;
   port?: number;
   maxBodyBytes?: number;
-  decisionSecret?: string;
+  jwksUrl?: string;
+  publicJwks?: PublicEd25519Jwk[];
+  jwksCacheTtlMs?: number;
+  jwksTimeoutMs?: number;
+  fetchFn?: typeof fetch;
   erpHoldActive?: boolean;
 }
 

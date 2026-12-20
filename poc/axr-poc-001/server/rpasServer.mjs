@@ -9,7 +9,9 @@ import {
   verifyExecutionBoundary,
 } from "../src/runtime/rpasCore.mjs";
 import {
+  generateDecisionKeyPair,
   issueSessionToken,
+  parsePublicEd25519Jwk,
   signDecisionToken,
   verifyDecisionToken,
   verifySessionToken,
@@ -30,7 +32,6 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 
 export const DEV_SESSION_SECRET = "dev-only-idp-session-secret";
-export const DEV_DECISION_SECRET = "dev-only-rpas-signing-secret";
 
 const rawManifestSchema = loadRepoSchemaJson(
   "schemas/axr-contract-001/provider-manifest.schema.json"
@@ -164,20 +165,62 @@ export function createRpasHttpServer(options = {}) {
   const maxBodyBytes = options.maxBodyBytes ?? 64 * 1024;
   const artificialDelayMs = options.artificialDelayMs ?? 0;
   const corruptedEvaluateBody = options.corruptedEvaluateBody ?? null;
+  const corruptJwksBody = options.corruptJwksBody ?? null;
+  const jwksStatusCode = options.jwksStatusCode ?? 200;
+  const jwksDelayMs = options.jwksDelayMs ?? 0;
   const sessionSecret = options.sessionSecret ?? DEV_SESSION_SECRET;
-  const decisionSecret = options.decisionSecret ?? DEV_DECISION_SECRET;
   const enableDevSessionEndpoint = options.enableDevSessionEndpoint ?? false;
   const checkpointStore = createDurableCheckpointStore({
     filePath: options.checkpointFilePath ?? null,
   });
 
-  return http.createServer(async (req, res) => {
+  let activeKeyPair = options.decisionKeyPair ?? generateDecisionKeyPair();
+  const publicKeyRing = new Map([[activeKeyPair.kid, activeKeyPair.publicJwk]]);
+  if (Array.isArray(options.extraPublicJwks)) {
+    for (const rawJwk of options.extraPublicJwks) {
+      const parsed = parsePublicEd25519Jwk(rawJwk);
+      if (parsed) {
+        publicKeyRing.set(parsed.kid, parsed.publicJwk);
+      }
+    }
+  }
+
+  function rotateDecisionKey(nextKeyPair = generateDecisionKeyPair(), rotateOptions = {}) {
+    const retainPrevious = rotateOptions.retainPrevious ?? true;
+    if (!retainPrevious) {
+      publicKeyRing.clear();
+    }
+    activeKeyPair = nextKeyPair;
+    publicKeyRing.set(activeKeyPair.kid, activeKeyPair.publicJwk);
+    return {
+      kid: activeKeyPair.kid,
+      publicJwk: activeKeyPair.publicJwk,
+    };
+  }
+
+  const server = http.createServer(async (req, res) => {
     if (handlePreflight(req, res)) {
       return;
     }
 
     if (req.method === "GET" && req.url === "/healthz") {
       sendJson(res, 200, { status: "ok", service: "rpas-boundary" });
+      return;
+    }
+
+    if (req.method === "GET" && req.url === "/.well-known/jwks.json") {
+      if (jwksDelayMs > 0) {
+        await sleep(jwksDelayMs);
+      }
+      if (jwksStatusCode !== 200) {
+        sendJson(res, jwksStatusCode, { error: "RPAS JWKS temporarily unavailable" });
+        return;
+      }
+      if (corruptJwksBody !== null) {
+        sendJson(res, 200, corruptJwksBody);
+        return;
+      }
+      sendJson(res, 200, { keys: Array.from(publicKeyRing.values()) });
       return;
     }
 
@@ -249,7 +292,7 @@ export function createRpasHttpServer(options = {}) {
             verifyDecisionToken(
               payload.decisionToken,
               payload.decision,
-              decisionSecret
+              Array.from(publicKeyRing.values())
             );
           } catch (sigErr) {
             sendJson(res, 403, {
@@ -329,7 +372,7 @@ export function createRpasHttpServer(options = {}) {
           policyFixture: serverPolicy,
         });
         assertValid(validateDecision, "AuthorizationDecision", decision);
-        const decisionToken = signDecisionToken(decision, decisionSecret);
+        const decisionToken = signDecisionToken(decision, activeKeyPair);
         sendJson(res, 200, { decision, decisionToken });
         return;
       }
@@ -357,13 +400,22 @@ export function createRpasHttpServer(options = {}) {
       });
     }
   });
+
+  server.rotateDecisionKey = rotateDecisionKey;
+  server.getPublicJwks = () => ({ keys: Array.from(publicKeyRing.values()) });
+  return server;
 }
 
 export async function startRpasServer(options = {}) {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? 0;
   const server = createRpasHttpServer(options);
-  return listenHttpServer(server, host, port);
+  const handle = await listenHttpServer(server, host, port);
+  return {
+    ...handle,
+    rotateDecisionKey: server.rotateDecisionKey,
+    getPublicJwks: server.getPublicJwks,
+  };
 }
 
 const isEntrypoint =

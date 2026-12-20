@@ -5,7 +5,7 @@ import { ContractValidationError } from "../src/contracts/jsonGuard.mjs";
 import { verifyExecutionBoundary } from "../src/runtime/rpasCore.mjs";
 import {
   computeCanonicalSha256,
-  verifyDecisionToken,
+  createJwksDecisionVerifier,
 } from "./cryptoTokens.mjs";
 import {
   PayloadTooLargeError,
@@ -16,7 +16,6 @@ import {
   readJsonPostBody,
   sendJson,
 } from "./httpUtils.mjs";
-import { DEV_DECISION_SECRET } from "./rpasServer.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -29,12 +28,18 @@ const validateDecision = compileRepoSchema(
 
 /**
  * Independent Downstream Finance/Audit Mutating Boundary.
- * Holds only the RPAS decision verification secret—never session signing secrets
- * or RPAS policy evaluation logic.
+ * Verifies RPAS Ed25519 decision tokens strictly via public JWKS keys—never shared secrets
+ * or imports from the RPAS authority module.
  */
 export function createDownstreamHttpServer(options = {}) {
   const maxBodyBytes = options.maxBodyBytes ?? 64 * 1024;
-  const decisionSecret = options.decisionSecret ?? DEV_DECISION_SECRET;
+  const decisionVerifier = createJwksDecisionVerifier({
+    jwksUrl: options.jwksUrl,
+    publicJwks: options.publicJwks,
+    cacheTtlMs: options.jwksCacheTtlMs,
+    timeoutMs: options.jwksTimeoutMs,
+    fetchFn: options.fetchFn,
+  });
 
   const ledgerState = {
     invoice4821: {
@@ -84,10 +89,9 @@ export function createDownstreamHttpServer(options = {}) {
         assertValid(validateDecision, "AuthorizationDecision", payload.decision);
 
         try {
-          verifyDecisionToken(
+          await decisionVerifier.verifyDecisionTokenAsync(
             payload.decisionToken,
-            payload.decision,
-            decisionSecret
+            payload.decision
           );
         } catch (sigErr) {
           sendJson(res, 403, {
@@ -208,8 +212,11 @@ const isEntrypoint =
 if (isEntrypoint) {
   const port = Number(process.env.DOWNSTREAM_PORT ?? 4181);
   const host = process.env.DOWNSTREAM_HOST ?? "127.0.0.1";
-  const handle = await startDownstreamServer({ host, port });
+  const jwksUrl =
+    process.env.RPAS_JWKS_URL ??
+    `http://${process.env.RPAS_HOST ?? "127.0.0.1"}:${process.env.RPAS_PORT ?? 4180}/.well-known/jwks.json`;
+  const handle = await startDownstreamServer({ host, port, jwksUrl });
   console.log(
-    `[Downstream] Mutating finance boundary listening at ${handle.url}`
+    `[Downstream] Mutating finance boundary listening at ${handle.url} (JWKS: ${jwksUrl})`
   );
 }
