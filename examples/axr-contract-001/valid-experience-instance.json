@@ -1,0 +1,49 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ExperienceInstance",
+  "experienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "correlationId": "corr-9921-invoice-exception",
+  "durableStateRef": "state-durable-9921-v3",
+  "currentStage": "experience_composition",
+  "status": "awaiting_governance",
+  "activeProviderId": "radix-ui",
+  "activeManifestId": "pm-radix-core-0.2",
+  "intent": {
+    "intentId": "intent-resolve-invoice-variance",
+    "goal": "Review and resolve vendor invoice #4821 amount variance",
+    "actionClass": "approve",
+    "interpretationMode": "probabilistic",
+    "interpretationConfidence": 0.91
+  },
+  "nonSensitiveContext": {
+    "locale": "en-US",
+    "surfaceDensity": "compact",
+    "deviceClass": "desktop",
+    "ariaRole": "dialog",
+    "searchScope": "open_invoices",
+    "themeToken": "colorBrandBackground",
+    "decisionNote": "Awaiting exception review"
+  },
+  "composedSurfaces": [
+    {
+      "surfaceId": "surf-summary",
+      "capabilityId": "cap.intent.input.dialog",
+      "slotKind": "input",
+      "fallbackOnly": false
+    },
+    {
+      "surfaceId": "surf-fallback",
+      "capabilityId": "cap.fallback.accessible",
+      "slotKind": "fallback",
+      "fallbackOnly": true
+    }
+  ],
+  "nonSensitiveProgress": {
+    "completedSteps": ["capture_intent", "gather_locale_context"],
+    "pendingSteps": ["governance_evaluation", "approve_or_escalate"],
+    "draftPayloadRef": "draft-non-sensitive-4821-v1"
+  },
+  "authorizationDecisionRef": null,
+  "updatedAt": "2026-12-20T17:45:00Z"
+}

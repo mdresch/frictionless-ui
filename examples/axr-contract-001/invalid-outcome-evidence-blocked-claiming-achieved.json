@@ -1,0 +1,25 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "OutcomeEvidence",
+  "evidenceId": "evid-invalid-blocked-achieved",
+  "correlationId": "corr-9921-invoice-exception",
+  "executionCorrelationId": "exec-corr-9921-03",
+  "experienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "decisionId": "authz-7713-stage5-fail-closed",
+  "verifiedStage": "outcome_verification",
+  "executionCompletionStatus": "blocked_fail_closed",
+  "businessOutcomeStatus": "achieved",
+  "boundaryChecksPassed": false,
+  "provenance": {
+    "providerId": "fluent-ui",
+    "manifestId": "pm-fluent-governance-0.2",
+    "actorId": "user:finance-reviewer-104",
+    "executedAt": "2026-12-20T17:49:00Z"
+  },
+  "outcomeAttestationRefs": [],
+  "summary": "Invalid record attempting to mark a fail-closed blocked execution as business outcome achieved.",
+  "grantsFutureAuthority": false,
+  "verifiedAt": "2026-12-20T17:49:02Z",
+  "evidenceDigest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}

@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fui.architecture/schemas/axr-contract-001/v0.2/authorization-decision.schema.json",
+  "title": "AuthorizationDecision",
+  "description": "AXR-CONTRACT-001 v0.2 deterministic, stage-scoped, fail-closed permission decision issued by RPAS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractId",
+    "contractVersion",
+    "objectType",
+    "governanceAuthority",
+    "decisionId",
+    "correlationId",
+    "experienceId",
+    "evaluatedStage",
+    "subject",
+    "resourceScope",
+    "requestedAction",
+    "verdict",
+    "grantedCapabilities",
+    "fallbackMode",
+    "enforcedAtBoundary",
+    "policyVersion",
+    "issuedAt",
+    "expiresAt",
+    "issuer",
+    "transferableAcrossProviders"
+  ],
+  "properties": {
+    "contractId": {
+      "const": "AXR-CONTRACT-001"
+    },
+    "contractVersion": {
+      "const": "0.2"
+    },
+    "objectType": {
+      "const": "AuthorizationDecision"
+    },
+    "governanceAuthority": {
+      "const": "RPAS"
+    },
+    "decisionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "experienceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evaluatedStage": {
+      "type": "string",
+      "enum": [
+        "intent_resolution",
+        "context_resolution",
+        "capability_discovery",
+        "experience_composition",
+        "governance_evaluation",
+        "execution_orchestration",
+        "outcome_verification"
+      ]
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subjectId", "subjectType", "assuranceLevel"],
+      "properties": {
+        "subjectId": { "type": "string", "minLength": 1 },
+        "subjectType": {
+          "type": "string",
+          "enum": ["human", "service", "delegated_agent"]
+        },
+        "assuranceLevel": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        }
+      }
+    },
+    "resourceScope": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requestedAction": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["allow", "deny", "fail_closed_fallback"]
+    },
+    "grantedCapabilities": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "fallbackMode": {
+      "type": "string",
+      "enum": ["none", "accessible_non_sensitive_fallback"]
+    },
+    "enforcedAtBoundary": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["axr_stage", "data_boundary", "execution_boundary"]
+      }
+    },
+    "policyVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "issuedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "issuer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "transferableAcrossProviders": {
+      "const": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": { "const": "allow" }
+        },
+        "required": ["verdict"]
+      },
+      "then": {
+        "properties": {
+          "fallbackMode": { "enum": ["none", "accessible_non_sensitive_fallback"] }
+        }
+      },
+      "else": {
+        "properties": {
+          "grantedCapabilities": { "maxItems": 0 },
+          "fallbackMode": { "const": "accessible_non_sensitive_fallback" }
+        }
+      }
+    }
+  ]
+}

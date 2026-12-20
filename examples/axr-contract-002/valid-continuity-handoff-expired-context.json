@@ -1,0 +1,62 @@
+{
+  "contractId": "AXR-CONTRACT-002",
+  "contractVersion": "0.1",
+  "objectType": "ContinuityHandoff",
+  "handoffId": "handoff-radix-to-fluent-expired-context",
+  "correlationId": "corr-9921-invoice-exception",
+  "sourceExperienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "durableStateRef": "state-durable-9921-v6",
+  "checkpointSequence": 6,
+  "handoffReason": "session_interruption",
+  "recoveryPolicy": {
+    "recoveryMode": "recollect_context_and_reverify",
+    "interruptionStage": "governance_evaluation"
+  },
+  "contextFreshness": {
+    "contextCapturedAt": "2026-12-20T17:10:00Z",
+    "contextExpiresAt": "2026-12-20T17:25:00Z",
+    "contextState": "expired_requires_recollection"
+  },
+  "scopeTransition": {
+    "priorActionClass": "approve",
+    "targetActionClass": "approve",
+    "scopeTransitionKind": "unchanged",
+    "reason": "Session resumed after idle timeout; context expired and must be recollected at Stage 2."
+  },
+  "sourceProvider": {
+    "providerId": "radix-ui",
+    "providerTier": "unstyled_primitive",
+    "manifestId": "pm-radix-core-0.2"
+  },
+  "targetProvider": {
+    "providerId": "fluent-ui",
+    "providerTier": "enterprise_system",
+    "manifestId": "pm-fluent-governance-0.2"
+  },
+  "capabilityCompatibilityVerified": true,
+  "preservedIntent": {
+    "intentId": "intent-resolve-invoice-variance",
+    "goal": "Review and resolve vendor invoice #4821 amount variance",
+    "actionClass": "approve",
+    "interpretationMode": "deterministic"
+  },
+  "nonSensitiveProgress": {
+    "lastCompletedStage": "intent_resolution",
+    "completedSteps": ["capture_intent"],
+    "pendingSteps": [
+      "context_resolution",
+      "capability_discovery",
+      "experience_composition",
+      "governance_evaluation"
+    ],
+    "nonSensitiveDraftState": {
+      "uiLocale": "en-US"
+    }
+  },
+  "inheritedPermissionsAllowed": false,
+  "reverificationRequired": true,
+  "minimumResumeStage": "context_resolution",
+  "fallbackOnUnverifiedResume": "accessible_non_sensitive_fallback",
+  "createdAt": "2026-12-20T17:46:30Z",
+  "expiresAt": "2026-12-20T18:01:30Z"
+}

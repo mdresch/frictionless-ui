@@ -1,0 +1,48 @@
+# Frictionless UI (FUI)
+
+**Frictionless UI (FUI)** is an architectural paradigm and specification suite for moving from **static, screen-bound interfaces** to **intent-native, runtime-composed experiences**—where the interface adapts to the human rather than forcing the human to learn the interface.
+
+Instead of hardcoding navigation hierarchies (`Click → Navigate → Filter → Submit`) directly to a single UI component library, FUI establishes a strict separation between composition and authority:
+
+> **Unbounded Experience ≠ Unbounded Authority**
+> **AXR** determines how an experience is composed. **RPAS** governs what is permitted. Neither responsibility may implicitly override the other.
+
+## Core Principles
+
+1. **Intent-Driven, Not Component-Driven:** Users express objectives; AXR separates probabilistic intent interpretation from deterministic authorization and execution controls.
+2. **Capability-Based Component Providers:** Existing UI ecosystems (`Radix UI`, `shadcn/ui`, `MUI`, `Ant Design`, `Fluent UI`, `Mantine`, `Chakra UI`) act as **capability-compatible providers** governed by explicit behavioral, rendering, and accessibility contracts rather than assuming naive interchangeability.
+3. **Continuous, Fail-Closed RPAS Governance:** Authorization and exposure checks apply throughout all seven AXR stages—preventing unauthorized context exposure in Stage 2 or capability discovery in Stage 3—and fail closed into an accessible, non-sensitive fallback (`FUI-ADR-002`).
+4. **Durable Continuity & Business Outcome Verification:** Workflows persist durable non-sensitive state across interruptions, execution failures, and provider swaps without inheriting prior permissions (`AXR-CONTRACT-002`), and Stage 7 distinguishes technical execution completion from verified business outcomes.
+
+## The Seven AXR Runtime Stages
+
+```text
+Intent Resolution
+  → Context Resolution
+  → Capability Discovery
+  → Experience Composition
+  → Governance Evaluation
+  → Execution Orchestration
+  → Outcome Verification
+```
+
+## Specification Sequence & Repository Structure
+
+| Artifact / Path | Role | Status / Scope |
+| :--- | :--- | :--- |
+| [docs/architecture/axr-overview.md](docs/architecture/axr-overview.md) | Paradigm shift, AXR/RPAS boundary, 7-stage pipeline, and `AXR-POC-001` roadmap | Architecture overview |
+| [FUI-ADR-001](docs/adr/FUI-ADR-001-axr-runtime-layering.md) | Intent-Native Adaptive Experience Architecture | `Proposed` (see [Review](docs/adr/reviews/FUI-ADR-001-architectural-review.md)) |
+| [AXR-CONTRACT-001](docs/contracts/AXR-CONTRACT-001.md) | Component Provider Contract (`v0.1` 6-part spec → `v0.2` 4-object isolation) | Specification |
+| [FUI-ADR-002](docs/adr/FUI-ADR-002-continuous-fail-closed-governance.md) | Fail-Closed Governance and Authorization Boundary | `Proposed` |
+| [AXR-CONTRACT-002](docs/contracts/AXR-CONTRACT-002.md) | Experience State and Continuity (`ContinuityHandoff`) | Specification |
+| [schemas/README.md](schemas/README.md) | Draft 2020-12 JSON Schemas enforcing contract invariants | Validation schemas |
+| [examples/](examples/) | Valid and intentionally invalid reference payloads | Contract verification |
+| [scripts/validate_repo.py](scripts/validate_repo.py) | Automated validator for schemas, examples, and documentation links | Tooling |
+
+## Validating Contracts & Schemas
+
+Requires Python 3 with `jsonschema` installed:
+
+```bash
+python scripts/validate_repo.py
+```

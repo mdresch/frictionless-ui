@@ -1,0 +1,30 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ExperienceInstance",
+  "experienceId": "exp-invalid-authority-leak",
+  "correlationId": "corr-9921-invoice-exception",
+  "durableStateRef": "state-durable-invalid-1",
+  "currentStage": "experience_composition",
+  "status": "active",
+  "activeProviderId": "radix-ui",
+  "activeManifestId": "pm-radix-core-0.2",
+  "intent": {
+    "intentId": "intent-resolve-invoice-variance",
+    "goal": "Review and resolve vendor invoice #4821 amount variance",
+    "actionClass": "approve",
+    "interpretationMode": "probabilistic",
+    "interpretationConfidence": 0.94
+  },
+  "nonSensitiveContext": {
+    "locale": "en-US"
+  },
+  "composedSurfaces": [],
+  "nonSensitiveProgress": {
+    "completedSteps": ["capture_intent"],
+    "pendingSteps": ["approve_or_escalate"]
+  },
+  "authorizationDecisionRef": "authz-7712-stage5-allow",
+  "grantedPermissions": ["approve_invoice_variance"],
+  "updatedAt": "2026-12-20T17:45:30Z"
+}

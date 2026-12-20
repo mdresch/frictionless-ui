@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fui.architecture/schemas/axr-contract-001/v0.2/provider-manifest.schema.json",
+  "title": "ProviderManifest",
+  "description": "AXR-CONTRACT-001 v0.2 static component provider manifest declaring the 6 Component Provider Contract facets with zero runtime state or authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractId",
+    "contractVersion",
+    "objectType",
+    "manifestId",
+    "providerId",
+    "providerName",
+    "providerTier",
+    "providerVersion",
+    "capabilities",
+    "supportedFallbackSlot",
+    "containsRuntimeState",
+    "containsAuthority"
+  ],
+  "properties": {
+    "contractId": {
+      "const": "AXR-CONTRACT-001"
+    },
+    "contractVersion": {
+      "const": "0.2"
+    },
+    "objectType": {
+      "const": "ProviderManifest"
+    },
+    "manifestId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "providerId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "providerName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "providerTier": {
+      "type": "string",
+      "enum": ["unstyled_primitive", "enterprise_system"]
+    },
+    "providerVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "contains": {
+        "type": "object",
+        "required": ["slotKind", "supportsNonSensitiveFallback", "renderingRequirements"],
+        "properties": {
+          "slotKind": { "const": "fallback" },
+          "supportsNonSensitiveFallback": { "const": true },
+          "renderingRequirements": {
+            "type": "object",
+            "required": ["accessibilitySemantics"],
+            "properties": {
+              "accessibilitySemantics": {
+                "type": "object",
+                "required": ["keyboardNavigable"],
+                "properties": {
+                  "keyboardNavigable": { "const": true }
+                }
+              }
+            }
+          }
+        }
+      },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capabilityId",
+          "slotKind",
+          "componentName",
+          "supportsNonSensitiveFallback",
+          "capabilityIdentity",
+          "contextRequirements",
+          "authorizationRequirements",
+          "renderingRequirements",
+          "executionBoundaries",
+          "evidenceRequirements"
+        ],
+        "properties": {
+          "capabilityId": { "type": "string", "minLength": 1 },
+          "slotKind": {
+            "type": "string",
+            "enum": [
+              "action",
+              "input",
+              "data_display",
+              "navigation",
+              "governance_review",
+              "audit_trail",
+              "exception_handler",
+              "fallback"
+            ]
+          },
+          "componentName": { "type": "string", "minLength": 1 },
+          "supportsNonSensitiveFallback": { "type": "boolean" },
+          "capabilityIdentity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "providerId",
+              "componentId",
+              "contractVersion",
+              "supportedInteractionCapabilities"
+            ],
+            "properties": {
+              "providerId": { "type": "string", "minLength": 1 },
+              "componentId": { "type": "string", "minLength": 1 },
+              "contractVersion": { "type": "string", "minLength": 1 },
+              "supportedInteractionCapabilities": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "contextRequirements": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requiredContextAttributes",
+              "dataClassification",
+              "permittedInformationExposure"
+            ],
+            "properties": {
+              "requiredContextAttributes": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "dataClassification": {
+                "type": "string",
+                "enum": ["public", "internal", "confidential", "restricted"]
+              },
+              "permittedInformationExposure": {
+                "type": "string",
+                "enum": ["none", "summary_only", "redacted", "full_authorized"]
+              }
+            }
+          },
+          "authorizationRequirements": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "requiredPermissions",
+              "actionScope",
+              "approvalRequirements"
+            ],
+            "properties": {
+              "requiredPermissions": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "actionScope": { "type": "string", "minLength": 1 },
+              "approvalRequirements": {
+                "type": "string",
+                "enum": ["none", "single_approver", "dual_control", "step_up_mfa"]
+              }
+            }
+          },
+          "renderingRequirements": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "accessibilitySemantics",
+              "supportedInteractionModes",
+              "responsiveBehavior",
+              "deterministicFallbackComponent"
+            ],
+            "properties": {
+              "accessibilitySemantics": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["wcagLevel", "keyboardNavigable", "screenReaderAnnounced"],
+                "properties": {
+                  "wcagLevel": { "type": "string", "enum": ["A", "AA", "AAA"] },
+                  "keyboardNavigable": { "type": "boolean" },
+                  "screenReaderAnnounced": { "type": "boolean" }
+                }
+              },
+              "supportedInteractionModes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "enum": ["pointer", "keyboard", "touch", "voice", "assistive_tech"]
+                }
+              },
+              "responsiveBehavior": {
+                "type": "string",
+                "enum": ["fluid", "adaptive_density", "compact_only", "fixed"]
+              },
+              "deterministicFallbackComponent": { "type": "string", "minLength": 1 }
+            }
+          },
+          "executionBoundaries": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "permittedActions",
+              "sideEffectClassification",
+              "requiresExecutionCorrelationId",
+              "failureAndRecoveryBehavior"
+            ],
+            "properties": {
+              "permittedActions": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "sideEffectClassification": {
+                "type": "string",
+                "enum": ["read_only", "idempotent_write", "state_mutating", "irreversible"]
+              },
+              "requiresExecutionCorrelationId": { "const": true },
+              "failureAndRecoveryBehavior": {
+                "type": "string",
+                "enum": [
+                  "fail_closed_fallback",
+                  "retry_safe_state",
+                  "compensate_and_escalate"
+                ]
+              }
+            }
+          },
+          "evidenceRequirements": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "provenanceRequired",
+              "executionRecordRequired",
+              "verificationStatusRequired",
+              "outcomeAttestationRefRequired"
+            ],
+            "properties": {
+              "provenanceRequired": { "type": "boolean" },
+              "executionRecordRequired": { "type": "boolean" },
+              "verificationStatusRequired": { "type": "boolean" },
+              "outcomeAttestationRefRequired": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "supportedFallbackSlot": {
+      "type": "string",
+      "minLength": 1
+    },
+    "containsRuntimeState": {
+      "const": false
+    },
+    "containsAuthority": {
+      "const": false
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ProviderManifest",
+  "manifestId": "pm-radix-core-0.2",
+  "providerId": "radix-ui",
+  "providerName": "Radix UI + shadcn/ui Substrate",
+  "providerTier": "unstyled_primitive",
+  "providerVersion": "1.1.0",
+  "capabilities": [
+    {
+      "capabilityId": "cap.intent.input.dialog",
+      "slotKind": "input",
+      "componentName": "RadixIntentDialog",
+      "supportsNonSensitiveFallback": false,
+      "capabilityIdentity": {
+        "providerId": "radix-ui",
+        "componentId": "radix.dialog.intent-capture",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["text_input", "selection", "modal_focus_trap"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale", "deviceClass"],
+        "dataClassification": "internal",
+        "permittedInformationExposure": "summary_only"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": ["invoice:draft"],
+        "actionScope": "urn:fui:finance:invoice:draft",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "touch", "assistive_tech"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "RadixAccessibleFallbackCard"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["capture_draft_intent"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "retry_safe_state"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": true,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    },
+    {
+      "capabilityId": "cap.fallback.accessible",
+      "slotKind": "fallback",
+      "componentName": "RadixAccessibleFallbackCard",
+      "supportsNonSensitiveFallback": true,
+      "capabilityIdentity": {
+        "providerId": "radix-ui",
+        "componentId": "radix.fallback.accessible-card",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["status_notice", "reauth_trigger"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale"],
+        "dataClassification": "public",
+        "permittedInformationExposure": "none"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": [],
+        "actionScope": "urn:fui:public:fallback",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AAA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "touch", "assistive_tech"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "RadixAccessibleFallbackCard"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["render_fallback"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "fail_closed_fallback"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": false,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    }
+  ],
+  "supportedFallbackSlot": "cap.fallback.accessible",
+  "containsRuntimeState": false,
+  "containsAuthority": false
+}

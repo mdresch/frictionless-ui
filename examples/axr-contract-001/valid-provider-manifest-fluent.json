@@ -1,0 +1,107 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ProviderManifest",
+  "manifestId": "pm-fluent-governance-0.2",
+  "providerId": "fluent-ui",
+  "providerName": "Fluent UI Enterprise Governance Provider",
+  "providerTier": "enterprise_system",
+  "providerVersion": "9.55.0",
+  "capabilities": [
+    {
+      "capabilityId": "cap.governance.exception-review",
+      "slotKind": "governance_review",
+      "componentName": "FluentExceptionReviewGrid",
+      "supportsNonSensitiveFallback": false,
+      "capabilityIdentity": {
+        "providerId": "fluent-ui",
+        "componentId": "fluent.datagrid.exception-review",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": [
+          "tabular_review",
+          "row_selection",
+          "approval_decision_trigger"
+        ]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale", "surfaceDensity", "tenantId"],
+        "dataClassification": "confidential",
+        "permittedInformationExposure": "full_authorized"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": ["invoice:exception:approve"],
+        "actionScope": "urn:fui:finance:invoice:approve",
+        "approvalRequirements": "step_up_mfa"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "assistive_tech"],
+        "responsiveBehavior": "adaptive_density",
+        "deterministicFallbackComponent": "FluentNonSensitiveFallbackBanner"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["approve_invoice_variance", "escalate_exception"],
+        "sideEffectClassification": "state_mutating",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "compensate_and_escalate"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": true,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": true
+      }
+    },
+    {
+      "capabilityId": "cap.fallback.accessible",
+      "slotKind": "fallback",
+      "componentName": "FluentNonSensitiveFallbackBanner",
+      "supportsNonSensitiveFallback": true,
+      "capabilityIdentity": {
+        "providerId": "fluent-ui",
+        "componentId": "fluent.messagebar.fallback",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["status_notice", "reauth_trigger"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale"],
+        "dataClassification": "public",
+        "permittedInformationExposure": "none"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": [],
+        "actionScope": "urn:fui:public:fallback",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AAA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "assistive_tech"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "FluentNonSensitiveFallbackBanner"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["render_fallback"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "fail_closed_fallback"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": false,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    }
+  ],
+  "supportedFallbackSlot": "cap.fallback.accessible",
+  "containsRuntimeState": false,
+  "containsAuthority": false
+}

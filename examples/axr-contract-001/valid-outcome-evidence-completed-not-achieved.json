@@ -1,0 +1,27 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "OutcomeEvidence",
+  "evidenceId": "evid-8802-stage7-mismatch",
+  "correlationId": "corr-9921-invoice-exception",
+  "executionCorrelationId": "exec-corr-9921-02",
+  "experienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "decisionId": "authz-7712-stage5-allow",
+  "verifiedStage": "outcome_verification",
+  "executionCompletionStatus": "completed",
+  "businessOutcomeStatus": "not_achieved",
+  "boundaryChecksPassed": true,
+  "provenance": {
+    "providerId": "fluent-ui",
+    "manifestId": "pm-fluent-governance-0.2",
+    "actorId": "user:finance-reviewer-104",
+    "executedAt": "2026-12-20T17:48:00Z"
+  },
+  "outcomeAttestationRefs": [
+    "urn:fui:attestation:erp:hold-still-active"
+  ],
+  "summary": "Approval API call completed technically, but downstream ERP hold prevented objective achievement.",
+  "grantsFutureAuthority": false,
+  "verifiedAt": "2026-12-20T17:48:05Z",
+  "evidenceDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

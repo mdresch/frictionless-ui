@@ -1,0 +1,26 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "AuthorizationDecision",
+  "governanceAuthority": "RPAS",
+  "decisionId": "authz-invalid-deny-with-caps",
+  "correlationId": "corr-9921-invoice-exception",
+  "experienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "evaluatedStage": "governance_evaluation",
+  "subject": {
+    "subjectId": "user:finance-reviewer-104",
+    "subjectType": "human",
+    "assuranceLevel": "low"
+  },
+  "resourceScope": "urn:fui:finance:invoice:4821",
+  "requestedAction": "approve_invoice_variance",
+  "verdict": "deny",
+  "grantedCapabilities": ["cap.governance.exception-review"],
+  "fallbackMode": "accessible_non_sensitive_fallback",
+  "enforcedAtBoundary": ["axr_stage"],
+  "policyVersion": "policy-finance-2026.12",
+  "issuedAt": "2026-12-20T17:46:30Z",
+  "expiresAt": "2026-12-20T17:47:30Z",
+  "issuer": "rpas-governance-prod",
+  "transferableAcrossProviders": false
+}

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fui.architecture/schemas/axr-contract-001/v0.2/outcome-evidence.schema.json",
+  "title": "OutcomeEvidence",
+  "description": "AXR-CONTRACT-001 v0.2 immutable verification record distinguishing technical execution completion from verified business outcomes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractId",
+    "contractVersion",
+    "objectType",
+    "evidenceId",
+    "correlationId",
+    "executionCorrelationId",
+    "experienceId",
+    "decisionId",
+    "verifiedStage",
+    "executionCompletionStatus",
+    "businessOutcomeStatus",
+    "boundaryChecksPassed",
+    "provenance",
+    "outcomeAttestationRefs",
+    "summary",
+    "grantsFutureAuthority",
+    "verifiedAt",
+    "evidenceDigest"
+  ],
+  "properties": {
+    "contractId": {
+      "const": "AXR-CONTRACT-001"
+    },
+    "contractVersion": {
+      "const": "0.2"
+    },
+    "objectType": {
+      "const": "OutcomeEvidence"
+    },
+    "evidenceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "executionCorrelationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "experienceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decisionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verifiedStage": {
+      "const": "outcome_verification"
+    },
+    "executionCompletionStatus": {
+      "type": "string",
+      "enum": ["completed", "failed", "blocked_fail_closed", "not_executed"]
+    },
+    "businessOutcomeStatus": {
+      "type": "string",
+      "enum": [
+        "achieved",
+        "partially_achieved",
+        "not_achieved",
+        "indeterminate",
+        "blocked"
+      ]
+    },
+    "boundaryChecksPassed": {
+      "type": "boolean"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["providerId", "manifestId", "actorId", "executedAt"],
+      "properties": {
+        "providerId": { "type": "string", "minLength": 1 },
+        "manifestId": { "type": "string", "minLength": 1 },
+        "actorId": { "type": "string", "minLength": 1 },
+        "executedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+        }
+      }
+    },
+    "outcomeAttestationRefs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "grantsFutureAuthority": {
+      "const": false
+    },
+    "verifiedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "evidenceDigest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "executionCompletionStatus": {
+            "enum": ["blocked_fail_closed", "not_executed"]
+          }
+        },
+        "required": ["executionCompletionStatus"]
+      },
+      "then": {
+        "properties": {
+          "businessOutcomeStatus": {
+            "enum": ["not_achieved", "indeterminate", "blocked"]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ProviderManifest",
+  "manifestId": "pm-invalid-runtime-leak",
+  "providerId": "radix-ui",
+  "providerName": "Radix UI With Illegal Runtime State",
+  "providerTier": "unstyled_primitive",
+  "providerVersion": "1.1.0",
+  "capabilities": [
+    {
+      "capabilityId": "cap.fallback.accessible",
+      "slotKind": "fallback",
+      "componentName": "RadixAccessibleFallbackCard",
+      "supportsNonSensitiveFallback": true,
+      "capabilityIdentity": {
+        "providerId": "radix-ui",
+        "componentId": "radix.fallback.accessible-card",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["status_notice"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale"],
+        "dataClassification": "public",
+        "permittedInformationExposure": "none"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": [],
+        "actionScope": "urn:fui:public:fallback",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "RadixAccessibleFallbackCard"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["render_fallback"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "fail_closed_fallback"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": false,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    }
+  ],
+  "supportedFallbackSlot": "cap.fallback.accessible",
+  "containsRuntimeState": true,
+  "containsAuthority": false
+}

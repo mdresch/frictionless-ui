@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fui.architecture/schemas/axr-contract-001/v0.2/experience-instance.schema.json",
+  "title": "ExperienceInstance",
+  "description": "AXR-CONTRACT-001 v0.2 active workflow state. Isolates durable intent/state and probabilistic interpretation from deterministic RPAS authorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractId",
+    "contractVersion",
+    "objectType",
+    "experienceId",
+    "correlationId",
+    "durableStateRef",
+    "currentStage",
+    "status",
+    "activeProviderId",
+    "activeManifestId",
+    "intent",
+    "nonSensitiveContext",
+    "composedSurfaces",
+    "nonSensitiveProgress",
+    "authorizationDecisionRef",
+    "updatedAt"
+  ],
+  "properties": {
+    "contractId": {
+      "const": "AXR-CONTRACT-001"
+    },
+    "contractVersion": {
+      "const": "0.2"
+    },
+    "objectType": {
+      "const": "ExperienceInstance"
+    },
+    "experienceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "durableStateRef": {
+      "type": "string",
+      "minLength": 1
+    },
+    "currentStage": {
+      "type": "string",
+      "enum": [
+        "intent_resolution",
+        "context_resolution",
+        "capability_discovery",
+        "experience_composition",
+        "governance_evaluation",
+        "execution_orchestration",
+        "outcome_verification"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "awaiting_governance",
+        "suspended",
+        "fallback",
+        "completed",
+        "aborted"
+      ]
+    },
+    "activeProviderId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "activeManifestId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["intentId", "goal", "actionClass", "interpretationMode"],
+      "properties": {
+        "intentId": { "type": "string", "minLength": 1 },
+        "goal": { "type": "string", "minLength": 1 },
+        "actionClass": {
+          "type": "string",
+          "enum": ["read", "draft", "mutate", "approve", "admin"]
+        },
+        "interpretationMode": {
+          "type": "string",
+          "enum": ["probabilistic", "deterministic"]
+        },
+        "interpretationConfidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "nonSensitiveContext": {
+      "$ref": "#/$defs/nonSensitiveObject"
+    },
+    "composedSurfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["surfaceId", "capabilityId", "slotKind", "fallbackOnly"],
+        "properties": {
+          "surfaceId": { "type": "string", "minLength": 1 },
+          "capabilityId": { "type": "string", "minLength": 1 },
+          "slotKind": {
+            "type": "string",
+            "enum": [
+              "action",
+              "input",
+              "data_display",
+              "navigation",
+              "governance_review",
+              "audit_trail",
+              "exception_handler",
+              "fallback"
+            ]
+          },
+          "fallbackOnly": { "type": "boolean" }
+        }
+      }
+    },
+    "nonSensitiveProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["completedSteps", "pendingSteps"],
+      "properties": {
+        "completedSteps": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "pendingSteps": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "draftPayloadRef": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "authorizationDecisionRef": {
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    }
+  },
+  "$defs": {
+    "nonSensitiveKey": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "(?:[Pp][Ee][Rr][Mm][Ii][Ss][Ss][Ii][Oo][Nn]|(?:^|[_-])[Aa][Uu][Tt][Hh](?:[NnZz]|[_-]|[A-Z]|$)|Auth(?:[NnZz]|[_-]|[A-Z]|$)|[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Pp][Rr][Ii][Vv][Ii][Ll][Ee][Gg][Ee]|(?:^|[_-])[Jj][Ww][Tt](?:$|[_-]|[A-Z])|Jwt(?:$|[_-]|[A-Z])|[Bb][Ee][Aa][Rr][Ee][Rr]|[Aa][Pp][Ii]_?[Kk][Ee][Yy]|[Rr][Pp][Aa][Ss]|^[Tt][Oo][Kk][Ee][Nn][Ss]?(?:$|[_-]|[A-Z])|(?:[Aa]ccess|[Rr]efresh|[Ss]ession|[Bb]earer|[Oo]?[Aa]uth|[Cc]srf|[Xx]srf|[Ii][Dd]|[Dd]elegated|[Rr]pas|[Jj]wt|[Ss]ecurity|[Uu]ser|[Cc]lient)[_-]?[Tt]okens?(?:$|[_-]|[A-Z])|^[Rr][Oo][Ll][Ee][Ss]?$|^[Rr][Oo][Ll][Ee][Ss]?[_-]?(?:[Aa]ssignments?|[Bb]indings?|[Gg]rants?|[Ss]copes?|[Cc]laims?|[Ll]ist|[Ii]ds?)$|(?:[Uu]ser|[Aa]ccount|[Pp]rincipal|[Ss]ubject|[Aa]uth|[Ss]ecurity|[Aa]ccess|[Aa]dmin|[Aa]ssigned|[Rr][Bb][Aa][Cc]|[Gg]ranted)[_-]?[Rr][Oo][Ll][Ee][Ss]?(?:$|[_-]|[A-Z])|^[Ss][Cc][Oo][Pp][Ee][Ss]?$|^[Ss][Cc][Oo][Pp][Ee][Ss]?[_-]?(?:[Gg]rants?|[Cc]laims?|[Ll]ist|[Ii]ds?)$|(?:[Aa]uth|[Oo][Aa]uth|[Rr]esource|[Aa]ction|[Gg]ranted|[Pp]ermission|[Tt]oken|[Rr]pas|[Ss]ecurity|[Aa]ccess|[Pp]olicy)[_-]?[Ss][Cc][Oo][Pp][Ee][Ss]?(?:$|[_-]|[A-Z])|^(?:[Gg][Rr][Aa][Nn][Tt][Ss]?|[Gg][Rr][Aa][Nn][Tt][Ee][Dd]|[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn][Ss]?)$|[Gg][Rr][Aa][Nn][Tt](?:[Ee][Dd])?[_-]?(?:[Cc]apabilities|[Pp]ermissions|[Ss]copes|[Rr]oles|[Aa]ccess|[Tt]oken)|(?:[Aa]uthorization|[Rr][Pp][Aa][Ss]|[Pp]olicy|[Aa]uth|[Aa]ccess|[Gg]overnance)[_-]?(?:[Gg][Rr][Aa][Nn][Tt]|[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn]))"
+      }
+    },
+    "nonSensitiveObject": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/nonSensitiveKey" },
+      "additionalProperties": { "$ref": "#/$defs/nonSensitiveValue" }
+    },
+    "nonSensitiveValue": {
+      "oneOf": [
+        { "type": ["string", "number", "boolean", "null"] },
+        { "type": "array", "items": { "$ref": "#/$defs/nonSensitiveValue" } },
+        { "$ref": "#/$defs/nonSensitiveObject" }
+      ]
+    }
+  }
+}

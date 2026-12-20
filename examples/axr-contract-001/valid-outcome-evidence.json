@@ -1,0 +1,27 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "OutcomeEvidence",
+  "evidenceId": "evid-8801-stage7",
+  "correlationId": "corr-9921-invoice-exception",
+  "executionCorrelationId": "exec-corr-9921-01",
+  "experienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "decisionId": "authz-7712-stage5-allow",
+  "verifiedStage": "outcome_verification",
+  "executionCompletionStatus": "completed",
+  "businessOutcomeStatus": "achieved",
+  "boundaryChecksPassed": true,
+  "provenance": {
+    "providerId": "fluent-ui",
+    "manifestId": "pm-fluent-governance-0.2",
+    "actorId": "user:finance-reviewer-104",
+    "executedAt": "2026-12-20T17:47:10Z"
+  },
+  "outcomeAttestationRefs": [
+    "urn:fui:attestation:ledger:invoice-4821-approved"
+  ],
+  "summary": "Exception review completed and verified invoice settlement state matches the user objective.",
+  "grantsFutureAuthority": false,
+  "verifiedAt": "2026-12-20T17:47:15Z",
+  "evidenceDigest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+}

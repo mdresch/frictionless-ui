@@ -1,0 +1,55 @@
+{
+  "contractId": "AXR-CONTRACT-002",
+  "contractVersion": "0.1",
+  "objectType": "ContinuityHandoff",
+  "handoffId": "handoff-invalid-scope-expansion",
+  "correlationId": "corr-9921-invoice-exception",
+  "sourceExperienceId": "exp-0195c4a2-7b1e-4d1c-9a0b-3e8a10f9d201",
+  "durableStateRef": "state-durable-9921-v9",
+  "checkpointSequence": 9,
+  "handoffReason": "scope_reduction",
+  "recoveryPolicy": {
+    "recoveryMode": "compensate_and_reverify",
+    "interruptionStage": "governance_evaluation"
+  },
+  "contextFreshness": {
+    "contextCapturedAt": "2026-12-20T17:45:00Z",
+    "contextExpiresAt": "2026-12-20T17:55:00Z",
+    "contextState": "fresh"
+  },
+  "scopeTransition": {
+    "priorActionClass": "approve",
+    "targetActionClass": "read",
+    "scopeTransitionKind": "reduced",
+    "reason": "Claims reduction to read, yet preservedIntent illegally retains approve."
+  },
+  "sourceProvider": {
+    "providerId": "radix-ui",
+    "providerTier": "unstyled_primitive",
+    "manifestId": "pm-radix-core-0.2"
+  },
+  "targetProvider": {
+    "providerId": "fluent-ui",
+    "providerTier": "enterprise_system",
+    "manifestId": "pm-fluent-governance-0.2"
+  },
+  "capabilityCompatibilityVerified": true,
+  "preservedIntent": {
+    "intentId": "intent-resolve-invoice-variance",
+    "goal": "Approve vendor invoice #4821 despite scope reduction",
+    "actionClass": "approve",
+    "interpretationMode": "deterministic"
+  },
+  "nonSensitiveProgress": {
+    "lastCompletedStage": "experience_composition",
+    "completedSteps": ["capture_intent"],
+    "pendingSteps": ["governance_evaluation"],
+    "nonSensitiveDraftState": {}
+  },
+  "inheritedPermissionsAllowed": false,
+  "reverificationRequired": true,
+  "minimumResumeStage": "governance_evaluation",
+  "fallbackOnUnverifiedResume": "accessible_non_sensitive_fallback",
+  "createdAt": "2026-12-20T17:46:30Z",
+  "expiresAt": "2026-12-20T18:01:30Z"
+}

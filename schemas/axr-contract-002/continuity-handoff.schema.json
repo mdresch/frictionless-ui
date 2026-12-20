@@ -1,0 +1,323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fui.architecture/schemas/axr-contract-002/v0.1/continuity-handoff.schema.json",
+  "title": "ContinuityHandoff",
+  "description": "AXR-CONTRACT-002 v0.1 durable experience state, interruption recovery, scope-transition, and provider replacement envelope without inherited RPAS authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractId",
+    "contractVersion",
+    "objectType",
+    "handoffId",
+    "correlationId",
+    "sourceExperienceId",
+    "durableStateRef",
+    "checkpointSequence",
+    "handoffReason",
+    "recoveryPolicy",
+    "contextFreshness",
+    "scopeTransition",
+    "sourceProvider",
+    "targetProvider",
+    "capabilityCompatibilityVerified",
+    "preservedIntent",
+    "nonSensitiveProgress",
+    "inheritedPermissionsAllowed",
+    "reverificationRequired",
+    "minimumResumeStage",
+    "fallbackOnUnverifiedResume",
+    "createdAt",
+    "expiresAt"
+  ],
+  "properties": {
+    "contractId": {
+      "const": "AXR-CONTRACT-002"
+    },
+    "contractVersion": {
+      "const": "0.1"
+    },
+    "objectType": {
+      "const": "ContinuityHandoff"
+    },
+    "handoffId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sourceExperienceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "durableStateRef": {
+      "type": "string",
+      "minLength": 1
+    },
+    "checkpointSequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "handoffReason": {
+      "type": "string",
+      "enum": [
+        "provider_swap",
+        "session_interruption",
+        "device_handoff",
+        "exception_escalation",
+        "execution_failure_recovery",
+        "scope_reduction"
+      ]
+    },
+    "recoveryPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recoveryMode", "interruptionStage"],
+      "properties": {
+        "recoveryMode": {
+          "type": "string",
+          "enum": [
+            "resume_from_checkpoint",
+            "compensate_and_reverify",
+            "recollect_context_and_reverify",
+            "restart_non_sensitive"
+          ]
+        },
+        "interruptionStage": {
+          "type": "string",
+          "enum": [
+            "intent_resolution",
+            "context_resolution",
+            "capability_discovery",
+            "experience_composition",
+            "governance_evaluation",
+            "execution_orchestration",
+            "outcome_verification"
+          ]
+        }
+      }
+    },
+    "contextFreshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contextCapturedAt", "contextExpiresAt", "contextState"],
+      "properties": {
+        "contextCapturedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+        },
+        "contextExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+        },
+        "contextState": {
+          "type": "string",
+          "enum": ["fresh", "expired_requires_recollection"]
+        }
+      }
+    },
+    "scopeTransition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["priorActionClass", "targetActionClass", "scopeTransitionKind"],
+      "properties": {
+        "priorActionClass": {
+          "type": "string",
+          "enum": ["read", "draft", "mutate", "approve", "admin"]
+        },
+        "targetActionClass": {
+          "type": "string",
+          "enum": ["read", "draft", "mutate", "approve", "admin"]
+        },
+        "scopeTransitionKind": {
+          "type": "string",
+          "enum": ["unchanged", "reduced", "escalated_requires_reauth"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "sourceProvider": {
+      "$ref": "#/$defs/providerEndpoint"
+    },
+    "targetProvider": {
+      "$ref": "#/$defs/providerEndpoint"
+    },
+    "capabilityCompatibilityVerified": {
+      "type": "boolean"
+    },
+    "preservedIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["intentId", "goal", "actionClass", "interpretationMode"],
+      "properties": {
+        "intentId": { "type": "string", "minLength": 1 },
+        "goal": { "type": "string", "minLength": 1 },
+        "actionClass": {
+          "type": "string",
+          "enum": ["read", "draft", "mutate", "approve", "admin"]
+        },
+        "interpretationMode": {
+          "type": "string",
+          "enum": ["probabilistic", "deterministic"]
+        }
+      }
+    },
+    "nonSensitiveProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lastCompletedStage",
+        "completedSteps",
+        "pendingSteps",
+        "nonSensitiveDraftState"
+      ],
+      "properties": {
+        "lastCompletedStage": {
+          "type": "string",
+          "enum": [
+            "intent_resolution",
+            "context_resolution",
+            "capability_discovery",
+            "experience_composition",
+            "governance_evaluation",
+            "execution_orchestration",
+            "outcome_verification"
+          ]
+        },
+        "completedSteps": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "pendingSteps": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "nonSensitiveDraftState": {
+          "$ref": "#/$defs/nonSensitiveObject"
+        }
+      }
+    },
+    "inheritedPermissionsAllowed": {
+      "const": false
+    },
+    "reverificationRequired": {
+      "const": true
+    },
+    "minimumResumeStage": {
+      "type": "string",
+      "enum": [
+        "intent_resolution",
+        "context_resolution",
+        "capability_discovery",
+        "experience_composition",
+        "governance_evaluation"
+      ]
+    },
+    "fallbackOnUnverifiedResume": {
+      "const": "accessible_non_sensitive_fallback"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "contextFreshness": {
+            "properties": {
+              "contextState": { "const": "expired_requires_recollection" }
+            },
+            "required": ["contextState"]
+          }
+        },
+        "required": ["contextFreshness"]
+      },
+      "then": {
+        "properties": {
+          "minimumResumeStage": {
+            "enum": ["intent_resolution", "context_resolution"]
+          },
+          "recoveryPolicy": {
+            "properties": {
+              "recoveryMode": {
+                "enum": [
+                  "recollect_context_and_reverify",
+                  "compensate_and_reverify",
+                  "restart_non_sensitive"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "capabilityCompatibilityVerified": { "const": false }
+        },
+        "required": ["capabilityCompatibilityVerified"]
+      },
+      "then": {
+        "properties": {
+          "minimumResumeStage": {
+            "enum": [
+              "intent_resolution",
+              "context_resolution",
+              "capability_discovery"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "providerEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["providerId", "providerTier", "manifestId"],
+      "properties": {
+        "providerId": { "type": "string", "minLength": 1 },
+        "providerTier": {
+          "type": "string",
+          "enum": ["unstyled_primitive", "enterprise_system"]
+        },
+        "manifestId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "nonSensitiveKey": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "(?:[Pp][Ee][Rr][Mm][Ii][Ss][Ss][Ii][Oo][Nn]|(?:^|[_-])[Aa][Uu][Tt][Hh](?:[NnZz]|[_-]|[A-Z]|$)|Auth(?:[NnZz]|[_-]|[A-Z]|$)|[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Pp][Rr][Ii][Vv][Ii][Ll][Ee][Gg][Ee]|(?:^|[_-])[Jj][Ww][Tt](?:$|[_-]|[A-Z])|Jwt(?:$|[_-]|[A-Z])|[Bb][Ee][Aa][Rr][Ee][Rr]|[Aa][Pp][Ii]_?[Kk][Ee][Yy]|[Rr][Pp][Aa][Ss]|^[Tt][Oo][Kk][Ee][Nn][Ss]?(?:$|[_-]|[A-Z])|(?:[Aa]ccess|[Rr]efresh|[Ss]ession|[Bb]earer|[Oo]?[Aa]uth|[Cc]srf|[Xx]srf|[Ii][Dd]|[Dd]elegated|[Rr]pas|[Jj]wt|[Ss]ecurity|[Uu]ser|[Cc]lient)[_-]?[Tt]okens?(?:$|[_-]|[A-Z])|^[Rr][Oo][Ll][Ee][Ss]?$|^[Rr][Oo][Ll][Ee][Ss]?[_-]?(?:[Aa]ssignments?|[Bb]indings?|[Gg]rants?|[Ss]copes?|[Cc]laims?|[Ll]ist|[Ii]ds?)$|(?:[Uu]ser|[Aa]ccount|[Pp]rincipal|[Ss]ubject|[Aa]uth|[Ss]ecurity|[Aa]ccess|[Aa]dmin|[Aa]ssigned|[Rr][Bb][Aa][Cc]|[Gg]ranted)[_-]?[Rr][Oo][Ll][Ee][Ss]?(?:$|[_-]|[A-Z])|^[Ss][Cc][Oo][Pp][Ee][Ss]?$|^[Ss][Cc][Oo][Pp][Ee][Ss]?[_-]?(?:[Gg]rants?|[Cc]laims?|[Ll]ist|[Ii]ds?)$|(?:[Aa]uth|[Oo][Aa]uth|[Rr]esource|[Aa]ction|[Gg]ranted|[Pp]ermission|[Tt]oken|[Rr]pas|[Ss]ecurity|[Aa]ccess|[Pp]olicy)[_-]?[Ss][Cc][Oo][Pp][Ee][Ss]?(?:$|[_-]|[A-Z])|^(?:[Gg][Rr][Aa][Nn][Tt][Ss]?|[Gg][Rr][Aa][Nn][Tt][Ee][Dd]|[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn][Ss]?)$|[Gg][Rr][Aa][Nn][Tt](?:[Ee][Dd])?[_-]?(?:[Cc]apabilities|[Pp]ermissions|[Ss]copes|[Rr]oles|[Aa]ccess|[Tt]oken)|(?:[Aa]uthorization|[Rr][Pp][Aa][Ss]|[Pp]olicy|[Aa]uth|[Aa]ccess|[Gg]overnance)[_-]?(?:[Gg][Rr][Aa][Nn][Tt]|[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn]))"
+      }
+    },
+    "nonSensitiveObject": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/nonSensitiveKey" },
+      "additionalProperties": { "$ref": "#/$defs/nonSensitiveValue" }
+    },
+    "nonSensitiveValue": {
+      "oneOf": [
+        { "type": ["string", "number", "boolean", "null"] },
+        { "type": "array", "items": { "$ref": "#/$defs/nonSensitiveValue" } },
+        { "$ref": "#/$defs/nonSensitiveObject" }
+      ]
+    }
+  }
+}
