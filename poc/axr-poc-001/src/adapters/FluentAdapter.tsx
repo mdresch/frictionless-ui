@@ -12,7 +12,7 @@ import {
   webLightTheme,
 } from "@fluentui/react-components";
 import React from "react";
-import type { ProviderRenderProps } from "./RadixAdapter";
+import type { ProviderRenderProps } from "./types";
 
 export const FluentAdapter: React.FC<ProviderRenderProps> = ({
   slot,
@@ -77,3 +77,5 @@ export const FluentAdapter: React.FC<ProviderRenderProps> = ({
     </FluentProvider>
   );
 };
+
+export default FluentAdapter;

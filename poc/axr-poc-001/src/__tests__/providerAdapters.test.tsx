@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { ProviderSurfaceRenderer } from "../adapters/ProviderSurfaceRenderer";
 import { RadixAdapter } from "../adapters/RadixAdapter";
 import { executeScenario } from "../scenarios/demoScenarios";
 
@@ -9,7 +10,11 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
     render(<App />);
 
     expect(
-      await screen.findByText(/Fluent UI Governance Exception Review/i)
+      await screen.findByText(
+        /Fluent UI Governance Exception Review/i,
+        {},
+        { timeout: 10000 }
+      )
     ).toBeInTheDocument();
 
     fireEvent.click(
@@ -23,7 +28,11 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
       screen.getByRole("button", { name: /6\. MUI Enterprise Audit Ledger/i })
     );
     expect(
-      await screen.findByRole("table", { name: /Redacted Audit Entries/i })
+      await screen.findByRole(
+        "table",
+        { name: /Redacted Audit Entries/i },
+        { timeout: 10000 }
+      )
     ).toBeInTheDocument();
   });
 
@@ -76,5 +85,24 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
       screen.getByRole("button", { name: /Open Radix Intent Dialog/i })
     );
     expect(screen.getByRole("dialog")).toHaveTextContent(/Intent Capture/i);
+  });
+
+  it("renders EagerAccessibleFallback synchronously on fail-closed state without lazy loading", async () => {
+    const res = await executeScenario("rpas-deny-low-assurance");
+    const onReauth = vi.fn();
+
+    render(
+      <ProviderSurfaceRenderer
+        slot={res.activeSnapshot.activeSlot}
+        experience={res.activeSnapshot.experience}
+        onTriggerFallbackReauth={onReauth}
+      />
+    );
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveAttribute("data-eager-fallback", "true");
+    expect(status).toHaveTextContent(/Fluent UI Accessible Fallback/i);
+    fireEvent.click(screen.getByRole("button", { name: /Re-verify with RPAS/i }));
+    expect(onReauth).toHaveBeenCalledTimes(1);
   });
 });

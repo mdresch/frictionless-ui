@@ -16,7 +16,7 @@ import {
   createTheme,
 } from "@mui/material";
 import React from "react";
-import type { ProviderRenderProps } from "./RadixAdapter";
+import type { ProviderRenderProps } from "./types";
 
 const muiTheme = createTheme({
   palette: {
@@ -107,3 +107,5 @@ export const MuiAdapter: React.FC<ProviderRenderProps> = ({
     </ThemeProvider>
   );
 };
+
+export default MuiAdapter;

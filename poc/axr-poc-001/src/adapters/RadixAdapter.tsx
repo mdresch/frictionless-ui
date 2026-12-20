@@ -1,14 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import React, { useState } from "react";
-import type { ActiveSurfaceSlot } from "../runtime/axrRuntime";
-import type { ExperienceInstance } from "../generated/contracts";
+import type { ProviderRenderProps } from "./types";
 
-export interface ProviderRenderProps {
-  slot: ActiveSurfaceSlot;
-  experience: ExperienceInstance;
-  onPrimaryAction?: () => void;
-  onTriggerFallbackReauth?: () => void;
-}
+export type { ProviderRenderProps };
 
 export const RadixAdapter: React.FC<ProviderRenderProps> = ({
   slot,
@@ -132,3 +126,5 @@ export const RadixAdapter: React.FC<ProviderRenderProps> = ({
     </section>
   );
 };
+
+export default RadixAdapter;
