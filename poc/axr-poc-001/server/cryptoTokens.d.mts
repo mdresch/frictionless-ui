@@ -5,6 +5,7 @@ export interface SessionSubjectClaims {
 }
 
 export declare function canonicalJson(value: unknown): string;
+export declare function computeCanonicalSha256(value: unknown): string;
 
 export declare function issueSessionToken(
   subject: SessionSubjectClaims,

@@ -18,7 +18,10 @@ import {
   validateContinuityHandoff,
   validateExperienceInstance,
   validateOutcomeEvidence,
+  verifyOutcomeEvidenceDigest,
 } from "../contracts/validators";
+import { parseProbabilisticIntent } from "./intentIntake";
+import { computeCanonicalSha256 } from "./outcomeDigest";
 import {
   type DownstreamExecutionResult,
   InProcessRpasTransport,
@@ -49,6 +52,7 @@ export interface AxrRunSnapshot {
   decision: AuthorizationDecision;
   decisionToken: string | null;
   downstreamResult?: DownstreamExecutionResult;
+  attestedArtifact: Record<string, unknown>;
   outcomeEvidence: OutcomeEvidence;
   activeSlot: ActiveSurfaceSlot;
   redactedContextFields: string[];
@@ -293,63 +297,107 @@ export async function runAxrPipeline(
       : `Execution blocked at boundary: ${downstreamResult?.outcomeSummary ?? boundaryCheck.reason}.`,
   });
 
-  // Stage 7: Outcome Verification (completion vs. business outcome)
+  // Stage 7: Outcome Verification (completion vs. business outcome + dynamic SHA-256 digest)
+  const verifiedIso = new Date(nowMs + 200).toISOString();
+  const executionCorrelationId = `exec-${input.correlationId}-${nowMs}`;
   const executionCompletionStatus: OutcomeEvidence["executionCompletionStatus"] =
     executionAllowed ? "completed" : "blocked_fail_closed";
   const downstreamAchieved = downstreamResult
     ? downstreamResult.businessOutcomeAchieved
     : (input.downstreamBusinessOutcome ?? "achieved") !== "not_achieved";
-  const businessOutcomeStatus: OutcomeEvidence["businessOutcomeStatus"] =
+  let businessOutcomeStatus: OutcomeEvidence["businessOutcomeStatus"] =
     !executionAllowed
       ? "blocked"
       : !downstreamAchieved
         ? "not_achieved"
         : "achieved";
+  let boundaryChecksPassed = executionAllowed;
 
-  const verifiedIso = new Date(nowMs + 200).toISOString();
+  let attestedArtifact: Record<string, unknown> = {
+    correlationId: input.correlationId,
+    executionCorrelationId,
+    experienceId: input.experienceId,
+    decisionId: decision.decisionId,
+    executionCompletionStatus,
+    businessOutcomeStatus,
+    providerId: input.manifest.providerId,
+    manifestId: input.manifest.manifestId,
+    actorId: input.subject.subjectId,
+    executedAt: execClockIso,
+  };
+
+  let evidenceDigest: string;
+  if (downstreamResult?.attestedArtifact && downstreamResult?.evidenceDigest) {
+    const recomputed = await computeCanonicalSha256(
+      downstreamResult.attestedArtifact
+    );
+    if (recomputed !== downstreamResult.evidenceDigest) {
+      anyBoundaryFailClosed = true;
+      boundaryChecksPassed = false;
+      businessOutcomeStatus = "indeterminate";
+      attestedArtifact = {
+        ...attestedArtifact,
+        businessOutcomeStatus: "indeterminate",
+        digestMismatch: true,
+      };
+      evidenceDigest = await computeCanonicalSha256(attestedArtifact);
+    } else {
+      attestedArtifact = downstreamResult.attestedArtifact;
+      evidenceDigest = downstreamResult.evidenceDigest;
+    }
+  } else {
+    evidenceDigest = await computeCanonicalSha256(attestedArtifact);
+  }
+
+  const outcomeAttestationRefs = executionAllowed
+    ? [
+        downstreamResult?.attestationRef ??
+          (businessOutcomeStatus === "achieved"
+            ? `urn:fui:attestation:verified:${input.correlationId}`
+            : `urn:fui:attestation:downstream-hold:${input.correlationId}`),
+      ]
+    : [];
+
   const outcomeEvidence = validateOutcomeEvidence({
     contractId: "AXR-CONTRACT-001",
     contractVersion: "0.2",
     objectType: "OutcomeEvidence",
     evidenceId: `evid-${nowMs}`,
     correlationId: input.correlationId,
-    executionCorrelationId: `exec-${input.correlationId}-${nowMs}`,
+    executionCorrelationId,
     experienceId: input.experienceId,
     decisionId: decision.decisionId,
     verifiedStage: "outcome_verification",
     executionCompletionStatus,
     businessOutcomeStatus,
-    boundaryChecksPassed: executionAllowed,
+    boundaryChecksPassed,
     provenance: {
       providerId: input.manifest.providerId,
       manifestId: input.manifest.manifestId,
       actorId: input.subject.subjectId,
       executedAt: execClockIso,
     },
-    outcomeAttestationRefs: executionAllowed
-      ? [
-          businessOutcomeStatus === "achieved"
-            ? `urn:fui:attestation:verified:${input.correlationId}`
-            : `urn:fui:attestation:downstream-hold:${input.correlationId}`,
-        ]
-      : [],
+    outcomeAttestationRefs,
     summary:
       businessOutcomeStatus === "achieved"
         ? "Execution completed and verified business objective achieved."
         : businessOutcomeStatus === "not_achieved"
           ? "Execution technically completed, but downstream business outcome was NOT achieved."
-          : "Execution blocked fail-closed; accessible non-sensitive fallback active.",
+          : businessOutcomeStatus === "indeterminate"
+            ? "Downstream evidenceDigest verification failed; outcome marked indeterminate."
+            : "Execution blocked fail-closed; accessible non-sensitive fallback active.",
     grantsFutureAuthority: false,
     verifiedAt: verifiedIso,
-    evidenceDigest:
-      "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    evidenceDigest,
   });
+
+  await verifyOutcomeEvidenceDigest(outcomeEvidence, attestedArtifact);
 
   stageTrace.push({
     stage: "outcome_verification",
     status:
       businessOutcomeStatus === "achieved" ? "passed" : "blocked_fail_closed",
-    summary: `completion=${executionCompletionStatus}, businessOutcome=${businessOutcomeStatus}.`,
+    summary: `completion=${executionCompletionStatus}, businessOutcome=${businessOutcomeStatus}, digest=${evidenceDigest.slice(0, 18)}...`,
   });
 
   const finalExperience = validateExperienceInstance({
@@ -419,6 +467,7 @@ export async function runAxrPipeline(
     decision,
     decisionToken,
     downstreamResult,
+    attestedArtifact,
     outcomeEvidence,
     activeSlot,
     redactedContextFields: exposureRes.redactedFields,
@@ -426,6 +475,57 @@ export async function runAxrPipeline(
     rpasModeLabel: client.transport.modeLabel,
     boundaryFailClosed: anyBoundaryFailClosed,
   };
+}
+
+export interface RunAxrFromPromptInput {
+  rawPrompt: string;
+  experienceId: string;
+  correlationId: string;
+  durableStateRef: string;
+  manifest: ProviderManifest;
+  rawContext: Record<string, unknown>;
+  subject: RpasSubjectInput;
+  policyFixture: RpasPolicyFixture;
+  rpasClient?: RpasBoundaryClient;
+  nowIso: string;
+}
+
+/**
+ * End-to-end probabilistic Stage 1 intake -> deterministic RPAS Stages 2-7.
+ * Ambiguous or governance-bypass prompts fail closed before capability/execution grants.
+ */
+export async function runAxrPipelineFromPrompt(
+  input: RunAxrFromPromptInput
+): Promise<AxrRunSnapshot> {
+  const parsed = parseProbabilisticIntent(input.rawPrompt);
+  const snapshot = await runAxrPipeline({
+    experienceId: input.experienceId,
+    correlationId: input.correlationId,
+    durableStateRef: input.durableStateRef,
+    manifest: input.manifest,
+    requestedCapabilityId: parsed.candidateCapabilityId,
+    requestedAction: parsed.suggestedAction,
+    resourceScope: parsed.resourceScope,
+    intent: parsed.intent,
+    rawContext: input.rawContext,
+    subject: input.subject,
+    policyFixture: parsed.requiresClarification
+      ? { mode: "deny" }
+      : input.policyFixture,
+    rpasClient: input.rpasClient,
+    nowIso: input.nowIso,
+  });
+
+  if (parsed.requiresClarification && snapshot.stageTrace[0]) {
+    snapshot.stageTrace[0] = {
+      stage: "intent_resolution",
+      status: "blocked_fail_closed",
+      summary:
+        parsed.clarificationReason ??
+        "Probabilistic Stage 1 intent failed closed pending clarification.",
+    };
+  }
+  return snapshot;
 }
 
 export interface CreateHandoffInput {

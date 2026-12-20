@@ -13,6 +13,7 @@ import type {
   ProviderManifest,
 } from "../generated/contracts";
 import { ACTION_CLASS_RANK } from "../catalog/capabilityCatalog";
+import { computeCanonicalSha256 } from "../runtime/outcomeDigest";
 import { ContractValidationError, parseContractJson } from "./jsonGuard.mjs";
 
 export { ContractValidationError, parseContractJson };
@@ -59,6 +60,18 @@ export function verifyRunCorrelation(
   }
   if (mismatches.length > 0) {
     throw new ContractValidationError("CorrelationCheck", mismatches);
+  }
+}
+
+export async function verifyOutcomeEvidenceDigest(
+  evidence: OutcomeEvidence,
+  attestedArtifact: unknown
+): Promise<void> {
+  const expectedDigest = await computeCanonicalSha256(attestedArtifact);
+  if (evidence.evidenceDigest !== expectedDigest) {
+    throw new ContractValidationError("OutcomeEvidenceDigest", [
+      `evidenceDigest mismatch (expected '${expectedDigest}', got '${evidence.evidenceDigest}')`,
+    ]);
   }
 }
 

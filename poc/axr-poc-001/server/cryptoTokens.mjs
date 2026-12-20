@@ -28,6 +28,14 @@ export function canonicalJson(value) {
     .join(",")}}`;
 }
 
+export function computeCanonicalSha256(value) {
+  const hex = crypto
+    .createHash("sha256")
+    .update(canonicalJson(value))
+    .digest("hex");
+  return `sha256:${hex}`;
+}
+
 function signPayload(payload, secret, kid) {
   const header = toBase64Url(JSON.stringify({ alg: "HS256", typ: "AXR", kid }));
   const body = toBase64Url(canonicalJson(payload));

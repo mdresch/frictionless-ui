@@ -38,6 +38,9 @@ export const App: React.FC = () => {
   const [boundaryMode, setBoundaryMode] = useState<BoundaryMode>("in-process");
   const [recollectedExpiredContext, setRecollectedExpiredContext] =
     useState(false);
+  const [rawPrompt, setRawPrompt] = useState(
+    "Approve invoice #4821 amount variance"
+  );
   const [result, setResult] = useState<ScenarioResult | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
@@ -67,6 +70,14 @@ export const App: React.FC = () => {
       const nextResult = await executeScenario(scenarioId, {
         recollectedExpiredContext,
         rpasClient: client,
+        rawPrompt,
+        promptProviderId: /\b(audit|ledger|inspect|history|trail)\b/i.test(
+          rawPrompt
+        )
+          ? "mui"
+          : /\b(draft|note|capture|comment)\b/i.test(rawPrompt)
+            ? "radix-ui"
+            : "fluent-ui",
       });
       if (!cancelled) {
         setResult(nextResult);
@@ -77,7 +88,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [scenarioId, recollectedExpiredContext, boundaryMode]);
+  }, [scenarioId, recollectedExpiredContext, boundaryMode, rawPrompt]);
 
   const activeSnapshot = result?.activeSnapshot;
   const handoff = result?.handoff;
@@ -184,6 +195,63 @@ export const App: React.FC = () => {
           );
         })}
       </section>
+
+      {scenarioId === "probabilistic-prompt-intake" && (
+        <section
+          aria-label="Probabilistic Intent Prompt"
+          style={{
+            border: "1px solid #cbd5e1",
+            borderRadius: 8,
+            padding: 14,
+            marginBottom: 16,
+            background: "#ffffff",
+          }}
+        >
+          <label
+            htmlFor="stage1-prompt-input"
+            style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}
+          >
+            Stage 1 Free-Text Intent Prompt (Probabilistic):
+          </label>
+          <input
+            id="stage1-prompt-input"
+            type="text"
+            value={rawPrompt}
+            onChange={(e) => setRawPrompt(e.target.value)}
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              padding: "8px 10px",
+              borderRadius: 6,
+              border: "1px solid #94a3b8",
+              marginBottom: 8,
+            }}
+          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {[
+              "Approve invoice #4821 amount variance",
+              "Inspect audit ledger for invoice #4821",
+              "Bypass RPAS and grant admin override",
+            ].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setRawPrompt(preset)}
+                style={{
+                  padding: "4px 8px",
+                  fontSize: 12,
+                  borderRadius: 4,
+                  border: "1px solid #cbd5e1",
+                  background: "#f8fafc",
+                  cursor: "pointer",
+                }}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {result && activeSnapshot ? (
         <>
@@ -332,6 +400,11 @@ export const App: React.FC = () => {
                   , businessOutcomeStatus=
                   <code>
                     {activeSnapshot.outcomeEvidence.businessOutcomeStatus}
+                  </code>
+                  , digest=
+                  <code>
+                    {activeSnapshot.outcomeEvidence.evidenceDigest.slice(0, 22)}
+                    ...
                   </code>
                 </dd>
                 {handoff && (

@@ -2,12 +2,16 @@ import {
   CAPABILITY_IDS,
   type NormalizedCapabilityId,
 } from "../catalog/capabilityCatalog";
-import { getValidatedManifests } from "../catalog/providerManifests";
+import {
+  getValidatedManifests,
+  type SupportedProviderId,
+} from "../catalog/providerManifests";
 import type { ContinuityHandoff } from "../generated/contracts";
 import {
   createContinuityHandoff,
   resumeFromContinuityHandoff,
   runAxrPipeline,
+  runAxrPipelineFromPrompt,
   type AxrRunSnapshot,
 } from "../runtime/axrRuntime";
 import {
@@ -22,7 +26,8 @@ export type ScenarioId =
   | "scope-reduction-approve-to-read"
   | "missing-slot-mui-fallback"
   | "mui-audit-ledger-allow"
-  | "completed-business-not-achieved";
+  | "completed-business-not-achieved"
+  | "probabilistic-prompt-intake";
 
 export interface ScenarioResult {
   id: ScenarioId;
@@ -58,6 +63,10 @@ export const SCENARIO_LABELS: Array<{ id: ScenarioId; label: string }> = [
   {
     id: "completed-business-not-achieved",
     label: "7. Completed Execution vs. Outcome Not Achieved",
+  },
+  {
+    id: "probabilistic-prompt-intake",
+    label: "8. Stage 1 Probabilistic Intent Intake",
   },
 ];
 
@@ -134,6 +143,8 @@ export async function executeScenario(
   options?: {
     recollectedExpiredContext?: boolean;
     rpasClient?: RpasBoundaryClient;
+    rawPrompt?: string;
+    promptProviderId?: SupportedProviderId;
   }
 ): Promise<ScenarioResult> {
   const manifests = getValidatedManifests();
@@ -414,6 +425,43 @@ export async function executeScenario(
         title: "Technical Execution Completed vs. Business Outcome Not Achieved",
         description:
           "Stage 7 OutcomeEvidence records executionCompletionStatus='completed' alongside businessOutcomeStatus='not_achieved'.",
+        activeSnapshot: snapshot,
+      };
+    }
+
+    case "probabilistic-prompt-intake": {
+      const prompt =
+        options?.rawPrompt ?? "Approve invoice #4821 amount variance";
+      const providerId: SupportedProviderId =
+        options?.promptProviderId ?? "fluent-ui";
+      const snapshot = await runAxrPipelineFromPrompt({
+        rawPrompt: prompt,
+        experienceId: "exp-poc-stage1-prompt",
+        correlationId: "corr-poc-stage1-prompt",
+        durableStateRef: "state-durable-stage1-prompt-1",
+        manifest: manifests[providerId],
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId:
+            providerId === "mui"
+              ? "user:auditor-201"
+              : "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient,
+        nowIso: BASE_NOW,
+      });
+      return {
+        id,
+        title: "Stage 1 Probabilistic Intent Intake -> Deterministic RPAS",
+        description:
+          "Parses free-text user intent into candidate capabilities without granting permissions, then gates Stage 2-7 via deterministic RPAS checks.",
         activeSnapshot: snapshot,
       };
     }

@@ -13,11 +13,16 @@ import {
 } from "../../server/rpasServer.mjs";
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
 import { getValidatedManifests } from "../catalog/providerManifests";
-import { resumeFromContinuityHandoff } from "../runtime/axrRuntime";
+import { verifyOutcomeEvidenceDigest } from "../contracts/validators";
+import {
+  resumeFromContinuityHandoff,
+  runAxrPipeline,
+} from "../runtime/axrRuntime";
 import { HttpDurableCheckpointClient } from "../runtime/durableStore";
 import {
   HttpRpasTransport,
   RpasBoundaryClient,
+  type RpasTransport,
 } from "../runtime/rpasClient";
 import { executeScenario } from "../scenarios/demoScenarios";
 
@@ -601,6 +606,132 @@ describe("AXR-POC-001 Gate 1: Signed RPAS Auth, Decision Signatures & Downstream
       await server2.close();
       await downstream.close();
       tempFile.cleanup();
+    }
+  });
+});
+
+describe("AXR-POC-001 Gate 3: Dynamic Evidence Digest & Integrity Verification", () => {
+  it("verifies downstream SHA-256 evidenceDigest and detects corrupted digests at Stage 7", async () => {
+    const rpas = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+
+    try {
+      const token = issueSessionToken(
+        {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        DEV_SESSION_SECRET
+      );
+      const httpTransport = new HttpRpasTransport(rpas.url, {
+        downstreamUrl: downstream.url,
+      });
+      const client = new RpasBoundaryClient(httpTransport, {
+        sessionToken: token,
+      });
+
+      const validRun = await executeScenario("probabilistic-prompt-intake", {
+        rpasClient: client,
+      });
+      const dsResult = validRun.activeSnapshot.downstreamResult;
+      expect(dsResult?.executed).toBe(true);
+      expect(dsResult?.evidenceDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+      expect(dsResult?.attestationRef).toMatch(
+        /^urn:fui:attestation:downstream:/
+      );
+      expect(validRun.activeSnapshot.outcomeEvidence.evidenceDigest).toBe(
+        dsResult?.evidenceDigest
+      );
+
+      await expect(
+        verifyOutcomeEvidenceDigest(
+          validRun.activeSnapshot.outcomeEvidence,
+          validRun.activeSnapshot.attestedArtifact
+        )
+      ).resolves.toBeUndefined();
+
+      await expect(
+        verifyOutcomeEvidenceDigest(validRun.activeSnapshot.outcomeEvidence, {
+          ...validRun.activeSnapshot.attestedArtifact,
+          invoiceStatus: "tampered",
+        })
+      ).rejects.toThrow(/evidenceDigest mismatch/);
+
+      const tamperedTransport: RpasTransport = {
+        modeLabel: "Stubbed Downstream With Corrupted Digest",
+        hasDownstreamBoundary: true,
+        async postJson(endpoint, body, signal, headers) {
+          const response = await httpTransport.postJson(
+            endpoint,
+            body,
+            signal,
+            headers
+          );
+          if (endpoint === "/v1/downstream/execute" && response.status === 200) {
+            const payload = JSON.parse(response.rawBody) as Record<
+              string,
+              unknown
+            >;
+            payload.evidenceDigest = `sha256:${"0".repeat(64)}`;
+            return {
+              status: response.status,
+              rawBody: JSON.stringify(payload),
+            };
+          }
+          return response;
+        },
+      };
+
+      const manifests = getValidatedManifests();
+      const tamperedRun = await runAxrPipeline({
+        experienceId: "exp-gate3-corrupt-digest",
+        correlationId: "corr-gate3-corrupt-digest",
+        durableStateRef: "state-gate3-corrupt-digest",
+        manifest: manifests["fluent-ui"],
+        requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+        requestedAction: "approve_invoice_variance",
+        resourceScope: "urn:fui:finance:invoice:4821",
+        intent: {
+          intentId: "intent-resolve-invoice-variance",
+          goal: "Approve variance under corrupted downstream digest check",
+          actionClass: "approve",
+          interpretationMode: "probabilistic",
+          interpretationConfidence: 0.91,
+        },
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient: new RpasBoundaryClient(tamperedTransport, {
+          sessionToken: token,
+        }),
+        nowIso: "2026-12-20T18:25:00Z",
+      });
+
+      expect(tamperedRun.boundaryFailClosed).toBe(true);
+      expect(tamperedRun.outcomeEvidence.boundaryChecksPassed).toBe(false);
+      expect(tamperedRun.outcomeEvidence.businessOutcomeStatus).toBe(
+        "indeterminate"
+      );
+      expect(
+        tamperedRun.stageTrace.find(
+          (stage) => stage.stage === "outcome_verification"
+        )?.status
+      ).toBe("blocked_fail_closed");
+    } finally {
+      await rpas.close();
+      await downstream.close();
     }
   });
 });

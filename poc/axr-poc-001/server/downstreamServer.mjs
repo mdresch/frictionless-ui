@@ -3,7 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ContractValidationError } from "../src/contracts/jsonGuard.mjs";
 import { verifyExecutionBoundary } from "../src/runtime/rpasCore.mjs";
-import { verifyDecisionToken } from "./cryptoTokens.mjs";
+import {
+  computeCanonicalSha256,
+  verifyDecisionToken,
+} from "./cryptoTokens.mjs";
 import {
   PayloadTooLargeError,
   assertValid,
@@ -146,6 +149,21 @@ export function createDownstreamHttpServer(options = {}) {
           }
         }
 
+        const attestedArtifact = {
+          correlationId: payload.experience.correlationId,
+          experienceId: payload.experience.experienceId,
+          decisionId: payload.decision.decisionId,
+          executionRecordId,
+          requestedAction: payload.requestedAction,
+          actorId: payload.decision.subject.subjectId,
+          executedAt: payload.nowIso,
+          invoiceStatus: ledgerState.invoice4821.status,
+          executionCompletionStatus: "completed",
+          businessOutcomeAchieved,
+        };
+        const evidenceDigest = computeCanonicalSha256(attestedArtifact);
+        const attestationRef = `urn:fui:attestation:downstream:${executionRecordId}`;
+
         sendJson(res, 200, {
           executed: true,
           executionCompletionStatus: "completed",
@@ -153,6 +171,9 @@ export function createDownstreamHttpServer(options = {}) {
           executionRecordId,
           invoiceStatus: ledgerState.invoice4821.status,
           outcomeSummary,
+          attestationRef,
+          attestedArtifact,
+          evidenceDigest,
         });
         return;
       }

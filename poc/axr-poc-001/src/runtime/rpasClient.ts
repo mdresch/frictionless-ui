@@ -41,6 +41,9 @@ export interface DownstreamExecutionResult {
   executionRecordId?: string;
   invoiceStatus?: string;
   outcomeSummary: string;
+  attestationRef?: string;
+  attestedArtifact?: Record<string, unknown>;
+  evidenceDigest?: string;
   boundaryFailClosed: boolean;
 }
 
@@ -496,6 +499,9 @@ export class RpasBoundaryClient {
         executionRecordId?: unknown;
         invoiceStatus?: unknown;
         outcomeSummary?: unknown;
+        attestationRef?: unknown;
+        attestedArtifact?: unknown;
+        evidenceDigest?: unknown;
         reason?: unknown;
       };
       if (res.status !== 200 || parsed.executed !== true) {
@@ -524,6 +530,18 @@ export class RpasBoundaryClient {
           typeof parsed.outcomeSummary === "string"
             ? parsed.outcomeSummary
             : "Downstream execution completed.",
+        attestationRef:
+          typeof parsed.attestationRef === "string"
+            ? parsed.attestationRef
+            : undefined,
+        attestedArtifact:
+          parsed.attestedArtifact && typeof parsed.attestedArtifact === "object"
+            ? (parsed.attestedArtifact as Record<string, unknown>)
+            : undefined,
+        evidenceDigest:
+          typeof parsed.evidenceDigest === "string"
+            ? parsed.evidenceDigest
+            : undefined,
         boundaryFailClosed: false,
       };
     } catch (err) {
