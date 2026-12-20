@@ -3,10 +3,21 @@ import type { PublicOidcJwk } from "./cryptoTokens.mjs";
 export interface StaticJwksServerHandle {
   url: string;
   jwksUrl: string;
+  discoveryUrl: string;
   close(): Promise<void>;
   setKeys(keys: PublicOidcJwk[]): void;
   setStatusCode(code: number): void;
   setCorruptBody(body: string | null): void;
+  setDiscoveryConfig(cfg?: {
+    issuer?: string | null;
+    jwksUri?: string | null;
+    idTokenSigningAlgs?: string[] | undefined;
+    discoveryOverride?: Record<string, unknown> | null;
+    discoveryStatusCode?: number;
+    discoveryContentType?: string;
+    corruptDiscoveryBody?: string | null;
+    discoveryDelayMs?: number;
+  }): void;
 }
 
 export interface ClassifierMockResponse {
@@ -36,6 +47,14 @@ export declare function startStaticJwksServer(
     port?: number;
     statusCode?: number;
     corruptBody?: string | null;
+    issuer?: string | null;
+    jwksUri?: string | null;
+    idTokenSigningAlgs?: string[];
+    discoveryOverride?: Record<string, unknown> | null;
+    discoveryStatusCode?: number;
+    discoveryContentType?: string;
+    corruptDiscoveryBody?: string | null;
+    discoveryDelayMs?: number;
   }
 ): Promise<StaticJwksServerHandle>;
 

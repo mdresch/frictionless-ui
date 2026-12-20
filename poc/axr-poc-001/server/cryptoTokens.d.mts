@@ -53,6 +53,9 @@ export interface OidcSessionVerifierOptions {
   issuer: string;
   audience: string;
   jwksUrl?: string;
+  discoveryUrl?: string;
+  allowedJwksOrigins?: string[];
+  maxDiscoveryBytes?: number;
   publicJwks?: PublicOidcJwk[];
   allowedAlgorithms?: OidcSigningAlg[];
   clockSkewSec?: number;

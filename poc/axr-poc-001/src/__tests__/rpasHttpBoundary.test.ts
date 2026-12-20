@@ -2125,3 +2125,302 @@ describe("AXR-POC-001 v0.5 Step 2: Stage 1 HTTP Classifier Boundary Integration"
     }
   });
 });
+
+describe("AXR-POC-001 v0.5 Step 3: OIDC Discovery (/.well-known/openid-configuration)", () => {
+  it("resolves jwks_uri via OIDC discovery, supports IdP key rotation, allows opted-in cross-origin JWKS, and honors explicit jwksUrl overrides", async () => {
+    const rsaKey = generateOidcKeyPair({ alg: "RS256" });
+    const edKey = generateOidcKeyPair({ alg: "EdDSA" });
+    const rotatedEd = generateOidcKeyPair({ alg: "EdDSA" });
+
+    const idpServer = await startStaticJwksServer([
+      rsaKey.publicJwk,
+      edKey.publicJwk,
+    ]);
+    const rpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      oidc: {
+        issuer: idpServer.url,
+        audience: "https://rpas.fui.test",
+        clockSkewSec: 15,
+      },
+    });
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpas.url}/.well-known/jwks.json`,
+    });
+
+    const cdnJwks = await startStaticJwksServer([edKey.publicJwk]);
+    const crossOriginIdp = await startStaticJwksServer([], {
+      jwksUri: cdnJwks.jwksUrl,
+    });
+    const brokenDiscoveryIdp = await startStaticJwksServer([], {
+      discoveryStatusCode: 500,
+    });
+    const pinnedOverrideJwks = await startStaticJwksServer([rsaKey.publicJwk]);
+
+    try {
+      const rsToken = issueOidcIdToken(
+        {
+          iss: idpServer.url,
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          acr: "urn:fui:assurance:high",
+          amr: ["pwd", "hwk"],
+        },
+        rsaKey
+      );
+      const client = new RpasBoundaryClient(
+        new HttpRpasTransport(rpas.url, { downstreamUrl: downstream.url }),
+        { sessionToken: rsToken }
+      );
+      const res = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: client,
+      });
+      expect(res.activeSnapshot.decision.verdict).toBe("allow");
+      expect(res.activeSnapshot.downstreamResult?.executed).toBe(true);
+      expect(res.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "approved"
+      );
+
+      // IdP rotates keys behind discovered jwks_uri cleanly.
+      idpServer.setKeys([rotatedEd.publicJwk, rsaKey.publicJwk]);
+      const edToken = issueOidcIdToken(
+        {
+          iss: idpServer.url,
+          aud: "https://rpas.fui.test",
+          sub: "user:auditor-201",
+          acr: "aal2",
+          amr: ["pwd", "otp"],
+        },
+        rotatedEd
+      );
+      const manifests = getValidatedManifests();
+      const edRun = await runAxrPipeline({
+        experienceId: "exp-oidc-discovery-rotated",
+        correlationId: "corr-oidc-discovery-rotated",
+        durableStateRef: "state-oidc-discovery-rotated",
+        manifest: manifests.mui,
+        requestedCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+        requestedAction: "query_audit_entries",
+        resourceScope: "urn:fui:audit:ledger:read",
+        intent: {
+          intentId: "intent-discovery-audit",
+          goal: "Query audit ledger after discovery-backed rotation",
+          actionClass: "read",
+          interpretationMode: "deterministic",
+        },
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:auditor-201",
+          subjectType: "human",
+          assuranceLevel: "medium",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient: new RpasBoundaryClient(new HttpRpasTransport(rpas.url), {
+          sessionToken: edToken,
+        }),
+        nowIso: "2026-12-20T19:40:00Z",
+      });
+      expect(edRun.decision.verdict).toBe("allow");
+
+      // Cross-origin jwks_uri succeeds ONLY when explicitly opted into allowedJwksOrigins.
+      const optedInVerifier = createOidcSessionVerifier({
+        issuer: crossOriginIdp.url,
+        audience: "https://rpas.fui.test",
+        allowedJwksOrigins: [cdnJwks.url],
+      });
+      const cdnToken = issueOidcIdToken(
+        {
+          iss: crossOriginIdp.url,
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          acr: "urn:fui:assurance:high",
+          amr: ["mfa", "hwk"],
+        },
+        edKey
+      );
+      await expect(
+        optedInVerifier.verifySessionTokenAsync(cdnToken)
+      ).resolves.toMatchObject({
+        subjectId: "user:finance-reviewer-104",
+        assuranceLevel: "high",
+      });
+
+      // Explicit jwksUrl overrides discovery cleanly even if discovery returns HTTP 500.
+      const overrideVerifier = createOidcSessionVerifier({
+        issuer: brokenDiscoveryIdp.url,
+        audience: "https://rpas.fui.test",
+        jwksUrl: pinnedOverrideJwks.jwksUrl,
+      });
+      const overrideTok = issueOidcIdToken(
+        {
+          iss: brokenDiscoveryIdp.url,
+          aud: "https://rpas.fui.test",
+          sub: "user:finance-reviewer-104",
+          acr: "aal3",
+        },
+        rsaKey
+      );
+      await expect(
+        overrideVerifier.verifySessionTokenAsync(overrideTok)
+      ).resolves.toMatchObject({
+        subjectId: "user:finance-reviewer-104",
+        assuranceLevel: "high",
+      });
+    } finally {
+      await pinnedOverrideJwks.close();
+      await brokenDiscoveryIdp.close();
+      await crossOriginIdp.close();
+      await cdnJwks.close();
+      await downstream.close();
+      await rpas.close();
+      await idpServer.close();
+    }
+  });
+
+  it("fails closed on OIDC discovery mix-up, cross-origin SSRF jwks_uri, duplicate keys, HTML/503, alg downgrade, and timeout", async () => {
+    const rsaKey = generateOidcKeyPair({ alg: "RS256" });
+    const edKey = generateOidcKeyPair({ alg: "EdDSA" });
+    const idpServer = await startStaticJwksServer([
+      rsaKey.publicJwk,
+      edKey.publicJwk,
+    ]);
+    const discoveryRpas = await startRpasServer({
+      host: "127.0.0.1",
+      port: 0,
+      oidc: {
+        issuer: idpServer.url,
+        audience: "https://rpas.fui.test",
+        timeoutMs: 40,
+      },
+    });
+
+    const verifier = createOidcSessionVerifier({
+      issuer: idpServer.url,
+      audience: "https://rpas.fui.test",
+      timeoutMs: 40,
+    });
+
+    const validRsToken = issueOidcIdToken(
+      {
+        iss: idpServer.url,
+        aud: "https://rpas.fui.test",
+        sub: "user:finance-reviewer-104",
+        acr: "urn:fui:assurance:high",
+        amr: ["pwd", "hwk"],
+      },
+      rsaKey
+    );
+    const validEdToken = issueOidcIdToken(
+      {
+        iss: idpServer.url,
+        aud: "https://rpas.fui.test",
+        sub: "user:finance-reviewer-104",
+        acr: "urn:fui:assurance:high",
+        amr: ["pwd", "hwk"],
+      },
+      edKey
+    );
+
+    try {
+      // 1. Issuer mix-up mismatch
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({ issuer: "https://evil-idp.test" });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/discovery issuer mismatch/i);
+
+      // 2. Cross-origin SSRF jwks_uri without allowedJwksOrigins
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        issuer: null,
+        jwksUri: "https://evil-ssrf.test/.well-known/jwks.json",
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/does not match permitted origin/i);
+
+      // 3. Duplicate JSON keys in openid-configuration
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        jwksUri: null,
+        corruptDiscoveryBody: `{"issuer":${JSON.stringify(idpServer.url)},"jwks_uri":${JSON.stringify(idpServer.jwksUrl)},"jwks_uri":"https://evil.test/jwks"}`,
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/Duplicate JSON key/i);
+
+      // 4. HTML Content-Type & HTTP 503 outage
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        corruptDiscoveryBody: "<html><body>502 Bad Gateway</body></html>",
+        discoveryContentType: "text/html",
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/unsupported Content-Type/i);
+
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        corruptDiscoveryBody: null,
+        discoveryContentType: "application/json; charset=utf-8",
+        discoveryStatusCode: 503,
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/HTTP 503/i);
+
+      // 5. Algorithm intersection & downgrade rejection
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        discoveryStatusCode: 200,
+        idTokenSigningAlgs: ["HS256", "none", "RS256"],
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).resolves.toMatchObject({ subjectId: "user:finance-reviewer-104" });
+      await expect(
+        verifier.verifySessionTokenAsync(validEdToken)
+      ).rejects.toThrow(/does not support algorithm 'EdDSA'/i);
+
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        idTokenSigningAlgs: ["HS256", "none"],
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/no permitted EdDSA or RS256 algorithms/i);
+
+      // 6. Discovery fetch timeout
+      verifier.clearCache();
+      idpServer.setDiscoveryConfig({
+        idTokenSigningAlgs: ["RS256", "EdDSA"],
+        discoveryDelayMs: 120,
+      });
+      await expect(
+        verifier.verifySessionTokenAsync(validRsToken)
+      ).rejects.toThrow(/timeout/i);
+
+      // 7. Full RPAS HTTP pipeline fails closed when discovery times out/errors
+      const failRun = await executeScenario("radix-to-fluent-allow", {
+        rpasClient: new RpasBoundaryClient(
+          new HttpRpasTransport(discoveryRpas.url),
+          { sessionToken: validRsToken }
+        ),
+      });
+      expect(failRun.activeSnapshot.boundaryFailClosed).toBe(true);
+      expect(failRun.activeSnapshot.decision.verdict).toBe(
+        "fail_closed_fallback"
+      );
+    } finally {
+      await discoveryRpas.close();
+      await idpServer.close();
+    }
+  });
+});

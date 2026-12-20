@@ -108,14 +108,76 @@ export function parseJwtEnvelope(token, allowedAlgs, allowedTyps) {
   };
 }
 
+async function fetchBoundedContractJson(
+  targetUrl,
+  {
+    timeoutMs = 1500,
+    maxBytes = 64 * 1024,
+    allowedContentTypes = ["application/json"],
+    fetchFn = globalThis.fetch,
+    label = "Remote JSON",
+  } = {}
+) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(String(targetUrl));
+  } catch {
+    throw new Error(`Invalid ${label} URL '${String(targetUrl)}'`);
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error(
+      `Disallowed ${label} protocol '${parsedUrl.protocol}'`
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`${label} fetch timeout after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  try {
+    const res = await fetchFn(parsedUrl.toString(), {
+      method: "GET",
+      headers: { Accept: allowedContentTypes.join(", ") },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`${label} endpoint returned HTTP ${res.status}`);
+    }
+    const rawContentType = String(res.headers?.get("content-type") ?? "");
+    const mediaType = rawContentType.split(";")[0].trim().toLowerCase();
+    if (mediaType && !allowedContentTypes.includes(mediaType)) {
+      throw new Error(
+        `${label} endpoint returned unsupported Content-Type '${mediaType}'`
+      );
+    }
+    if (!mediaType && allowedContentTypes.length > 0) {
+      throw new Error(`${label} endpoint missing Content-Type header`);
+    }
+
+    const rawBody = await res.text();
+    const byteLength = Buffer.byteLength(rawBody, "utf8");
+    if (!rawBody.trim() || byteLength > maxBytes) {
+      throw new Error(
+        `${label} payload empty or exceeded ${maxBytes} bytes`
+      );
+    }
+    return parseContractJson(rawBody);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function createRemoteJwksStore({
   jwksUrl,
+  resolveJwksUrl,
   publicJwks,
   parseJwk,
   emptyJwksError,
   missingConfigError,
   cacheTtlMs = 60_000,
   timeoutMs = 1500,
+  maxBytes = 64 * 1024,
   fetchFn = globalThis.fetch,
 }) {
   const pinnedKeys = new Map();
@@ -133,7 +195,12 @@ function createRemoteJwksStore({
   let inFlightRefresh = null;
 
   async function refreshRemoteKeys() {
-    if (!jwksUrl) {
+    const resolvedUrl = jwksUrl
+      ? jwksUrl
+      : resolveJwksUrl
+        ? await resolveJwksUrl()
+        : null;
+    if (!resolvedUrl) {
       throw new Error(missingConfigError);
     }
     if (inFlightRefresh) {
@@ -141,21 +208,14 @@ function createRemoteJwksStore({
     }
 
     inFlightRefresh = (async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => {
-        controller.abort(new Error(`JWKS fetch timeout after ${timeoutMs}ms`));
-      }, timeoutMs);
       try {
-        const res = await fetchFn(jwksUrl, {
-          method: "GET",
-          headers: { Accept: "application/json" },
-          signal: controller.signal,
+        const jwks = await fetchBoundedContractJson(resolvedUrl, {
+          timeoutMs,
+          maxBytes,
+          allowedContentTypes: ["application/json", "application/jwk-set+json"],
+          fetchFn,
+          label: "JWKS",
         });
-        if (!res.ok) {
-          throw new Error(`JWKS endpoint returned HTTP ${res.status}`);
-        }
-        const rawBody = await res.text();
-        const jwks = parseContractJson(rawBody);
         if (!jwks || typeof jwks !== "object" || !Array.isArray(jwks.keys)) {
           throw new Error("Malformed JWKS payload: expected 'keys' array");
         }
@@ -173,7 +233,6 @@ function createRemoteJwksStore({
         remoteCacheExpiresAt = Date.now() + cacheTtlMs;
         return remoteKeys;
       } finally {
-        clearTimeout(timer);
         inFlightRefresh = null;
       }
     })();
@@ -186,7 +245,7 @@ function createRemoteJwksStore({
     if (!entry && Date.now() < remoteCacheExpiresAt) {
       entry = remoteKeys.get(kid);
     }
-    if (!entry && jwksUrl) {
+    if (!entry && (jwksUrl || resolveJwksUrl)) {
       const refreshed = await refreshRemoteKeys();
       entry = refreshed.get(kid);
     }
@@ -765,16 +824,142 @@ export function createOidcSessionVerifier(options = {}) {
     throw new Error("OIDC clockSkewSec must be between 0 and 300 seconds");
   }
   const clockSkewSec = rawSkew;
+  const cacheTtlMs = options.cacheTtlMs ?? 60_000;
+  const timeoutMs = options.timeoutMs ?? 1500;
+  const maxDiscoveryBytes = options.maxDiscoveryBytes ?? 64 * 1024;
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const explicitJwksUrl = options.jwksUrl ? String(options.jwksUrl).trim() : null;
+  const hasPinnedPublicJwks =
+    Array.isArray(options.publicJwks) && options.publicJwks.length > 0;
+  const useDiscovery = !explicitJwksUrl && !hasPinnedPublicJwks;
+
+  let cachedDiscovery = null;
+  let discoveryExpiresAt = 0;
+  let inFlightDiscovery = null;
+
+  async function resolveDiscoveryMetadata() {
+    if (cachedDiscovery && Date.now() < discoveryExpiresAt) {
+      return cachedDiscovery;
+    }
+    if (inFlightDiscovery) {
+      return inFlightDiscovery;
+    }
+
+    inFlightDiscovery = (async () => {
+      let issuerUrl;
+      try {
+        issuerUrl = new URL(issuer);
+      } catch {
+        throw new Error(
+          `OIDC discovery requires valid http/https issuer URL (got '${issuer}')`
+        );
+      }
+      if (issuerUrl.protocol !== "http:" && issuerUrl.protocol !== "https:") {
+        throw new Error(
+          `OIDC discovery forbids issuer protocol '${issuerUrl.protocol}'`
+        );
+      }
+
+      const allowedOrigins = new Set([issuerUrl.origin]);
+      if (Array.isArray(options.allowedJwksOrigins)) {
+        for (const rawOrigin of options.allowedJwksOrigins) {
+          allowedOrigins.add(new URL(String(rawOrigin)).origin);
+        }
+      }
+
+      const discoveryUrl = options.discoveryUrl
+        ? String(options.discoveryUrl).trim()
+        : `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+
+      const metadata = await fetchBoundedContractJson(discoveryUrl, {
+        timeoutMs,
+        maxBytes: maxDiscoveryBytes,
+        allowedContentTypes: ["application/json"],
+        fetchFn,
+        label: "OIDC discovery",
+      });
+
+      if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+        throw new Error("Malformed OIDC discovery document");
+      }
+      if (metadata.issuer !== issuer) {
+        throw new Error(
+          `OIDC discovery issuer mismatch (expected '${issuer}', got '${String(metadata.issuer)}')`
+        );
+      }
+      if (typeof metadata.jwks_uri !== "string" || !metadata.jwks_uri.trim()) {
+        throw new Error("OIDC discovery document missing 'jwks_uri'");
+      }
+
+      let jwksUri;
+      try {
+        jwksUri = new URL(metadata.jwks_uri.trim());
+      } catch {
+        throw new Error(
+          `OIDC discovery invalid jwks_uri '${String(metadata.jwks_uri)}'`
+        );
+      }
+      if (jwksUri.protocol !== "http:" && jwksUri.protocol !== "https:") {
+        throw new Error(
+          `OIDC discovery forbids jwks_uri protocol '${jwksUri.protocol}'`
+        );
+      }
+      if (!allowedOrigins.has(jwksUri.origin)) {
+        throw new Error(
+          `OIDC discovery jwks_uri origin '${jwksUri.origin}' does not match permitted origin '${issuerUrl.origin}'`
+        );
+      }
+
+      let effectiveAlgorithms = [...allowedAlgorithms];
+      if (metadata.id_token_signing_alg_values_supported !== undefined) {
+        if (
+          !Array.isArray(metadata.id_token_signing_alg_values_supported) ||
+          metadata.id_token_signing_alg_values_supported.some(
+            (v) => typeof v !== "string"
+          )
+        ) {
+          throw new Error(
+            "OIDC discovery 'id_token_signing_alg_values_supported' must be an array of strings"
+          );
+        }
+        effectiveAlgorithms = allowedAlgorithms.filter((alg) =>
+          metadata.id_token_signing_alg_values_supported.includes(alg)
+        );
+        if (effectiveAlgorithms.length === 0) {
+          throw new Error(
+            "OIDC discovery metadata advertises no permitted EdDSA or RS256 algorithms"
+          );
+        }
+      }
+
+      cachedDiscovery = {
+        issuer: metadata.issuer,
+        jwksUrl: jwksUri.toString(),
+        effectiveAlgorithms,
+      };
+      discoveryExpiresAt = Date.now() + cacheTtlMs;
+      return cachedDiscovery;
+    })();
+
+    try {
+      return await inFlightDiscovery;
+    } finally {
+      inFlightDiscovery = null;
+    }
+  }
 
   const store = createRemoteJwksStore({
-    jwksUrl: options.jwksUrl ? String(options.jwksUrl) : null,
+    jwksUrl: explicitJwksUrl,
+    resolveJwksUrl: useDiscovery
+      ? async () => (await resolveDiscoveryMetadata()).jwksUrl
+      : undefined,
     publicJwks: options.publicJwks,
     parseJwk: (jwk) => parsePublicOidcJwk(jwk, allowedAlgorithms),
     emptyJwksError: "OIDC JWKS payload contains no valid EdDSA/RS256 keys",
     missingConfigError: "No OIDC jwksUrl or matching pinned public JWK configured",
-    cacheTtlMs: options.cacheTtlMs ?? 60_000,
-    timeoutMs: options.timeoutMs ?? 1500,
-    fetchFn: options.fetchFn ?? globalThis.fetch,
+    cacheTtlMs,
+    timeoutMs,
+    fetchFn,
   });
 
   async function verifySessionTokenAsync(token, nowSec) {
@@ -784,11 +969,22 @@ export function createOidcSessionVerifier(options = {}) {
       "AXR",
     ]);
 
+    let activeAlgs = allowedAlgorithms;
+    if (useDiscovery) {
+      const discovery = await resolveDiscoveryMetadata();
+      activeAlgs = discovery.effectiveAlgorithms;
+      if (!activeAlgs.includes(envelope.alg)) {
+        throw new Error(
+          `OIDC discovery metadata does not support algorithm '${envelope.alg}'`
+        );
+      }
+    }
+
     const keyEntry = await store.resolveKey(envelope.kid);
     if (!keyEntry) {
       throw new Error(`Unknown OIDC signing key '${envelope.kid}'`);
     }
-    if (keyEntry.alg !== envelope.alg) {
+    if (!activeAlgs.includes(keyEntry.alg) || keyEntry.alg !== envelope.alg) {
       throw new Error(
         `OIDC algorithm pinning mismatch: token uses '${envelope.alg}', JWK '${envelope.kid}' requires '${keyEntry.alg}'`
       );
@@ -887,7 +1083,11 @@ export function createOidcSessionVerifier(options = {}) {
 
   return {
     verifySessionTokenAsync,
-    clearCache: store.clearCache,
+    clearCache() {
+      cachedDiscovery = null;
+      discoveryExpiresAt = 0;
+      store.clearCache();
+    },
     getCachedKids: store.getCachedKids,
   };
 }

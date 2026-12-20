@@ -135,8 +135,50 @@ export async function startStaticJwksServer(initialKeys = [], options = {}) {
   let statusCode = options.statusCode ?? 200;
   let corruptBody = options.corruptBody ?? null;
 
-  const server = http.createServer((req, res) => {
+  let customIssuer = options.issuer ?? null;
+  let customJwksUri = options.jwksUri ?? null;
+  let idTokenSigningAlgs = options.idTokenSigningAlgs ?? ["EdDSA", "RS256"];
+  let discoveryOverride = options.discoveryOverride ?? null;
+  let discoveryStatusCode = options.discoveryStatusCode ?? 200;
+  let discoveryContentType =
+    options.discoveryContentType ?? "application/json; charset=utf-8";
+  let corruptDiscoveryBody = options.corruptDiscoveryBody ?? null;
+  let discoveryDelayMs = options.discoveryDelayMs ?? 0;
+
+  let boundUrl = "";
+
+  const server = http.createServer(async (req, res) => {
     if (handlePreflight(req, res)) {
+      return;
+    }
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration") {
+      if (discoveryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, discoveryDelayMs));
+      }
+      if (discoveryStatusCode !== 200) {
+        sendJson(res, discoveryStatusCode, { error: "Discovery unavailable" });
+        return;
+      }
+      if (corruptDiscoveryBody !== null) {
+        res.writeHead(200, {
+          "Content-Type": discoveryContentType,
+          "Access-Control-Allow-Origin": "*",
+        });
+        res.end(corruptDiscoveryBody);
+        return;
+      }
+      const doc = discoveryOverride ?? {
+        issuer: customIssuer ?? boundUrl,
+        jwks_uri: customJwksUri ?? `${boundUrl}/.well-known/jwks.json`,
+        ...(idTokenSigningAlgs !== undefined
+          ? { id_token_signing_alg_values_supported: idTokenSigningAlgs }
+          : {}),
+      };
+      res.writeHead(200, {
+        "Content-Type": discoveryContentType,
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(JSON.stringify(doc));
       return;
     }
     if (req.method === "GET" && req.url === "/.well-known/jwks.json") {
@@ -155,9 +197,11 @@ export async function startStaticJwksServer(initialKeys = [], options = {}) {
   });
 
   const handle = await listenHttpServer(server, host, port);
+  boundUrl = handle.url;
   return {
     ...handle,
     jwksUrl: `${handle.url}/.well-known/jwks.json`,
+    discoveryUrl: `${handle.url}/.well-known/openid-configuration`,
     setKeys(nextKeys) {
       keys = [...nextKeys];
     },
@@ -166,6 +210,30 @@ export async function startStaticJwksServer(initialKeys = [], options = {}) {
     },
     setCorruptBody(body) {
       corruptBody = body;
+    },
+    setDiscoveryConfig(cfg = {}) {
+      customIssuer = "issuer" in cfg ? cfg.issuer : customIssuer;
+      customJwksUri = "jwksUri" in cfg ? cfg.jwksUri : customJwksUri;
+      idTokenSigningAlgs =
+        "idTokenSigningAlgs" in cfg
+          ? cfg.idTokenSigningAlgs
+          : idTokenSigningAlgs;
+      discoveryOverride =
+        "discoveryOverride" in cfg ? cfg.discoveryOverride : discoveryOverride;
+      discoveryStatusCode =
+        "discoveryStatusCode" in cfg
+          ? cfg.discoveryStatusCode
+          : discoveryStatusCode;
+      discoveryContentType =
+        "discoveryContentType" in cfg
+          ? cfg.discoveryContentType
+          : discoveryContentType;
+      corruptDiscoveryBody =
+        "corruptDiscoveryBody" in cfg
+          ? cfg.corruptDiscoveryBody
+          : corruptDiscoveryBody;
+      discoveryDelayMs =
+        "discoveryDelayMs" in cfg ? cfg.discoveryDelayMs : discoveryDelayMs;
     },
   };
 }

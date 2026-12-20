@@ -489,13 +489,21 @@ if (isEntrypoint) {
       process.argv.includes("--allow-dev-session"));
   const oidcIssuer = process.env.OIDC_ISSUER?.trim();
   const oidcAudience = process.env.OIDC_AUDIENCE?.trim();
-  const oidcJwksUrl = process.env.OIDC_JWKS_URL?.trim();
+  const oidcJwksUrl = process.env.OIDC_JWKS_URL?.trim() || undefined;
+  const oidcAllowedJwksOrigins = process.env.OIDC_ALLOWED_JWKS_ORIGINS
+    ? process.env.OIDC_ALLOWED_JWKS_ORIGINS.split(",")
+        .map((v) => v.trim())
+        .filter(Boolean)
+    : undefined;
   const oidc =
-    oidcIssuer && oidcAudience && oidcJwksUrl
+    oidcIssuer && oidcAudience
       ? {
           issuer: oidcIssuer,
           audience: oidcAudience,
-          jwksUrl: oidcJwksUrl,
+          ...(oidcJwksUrl ? { jwksUrl: oidcJwksUrl } : {}),
+          ...(oidcAllowedJwksOrigins?.length
+            ? { allowedJwksOrigins: oidcAllowedJwksOrigins }
+            : {}),
         }
       : undefined;
   const port = Number(process.env.RPAS_PORT ?? 4180);
