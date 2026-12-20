@@ -20,7 +20,10 @@ import {
   validateOutcomeEvidence,
   verifyOutcomeEvidenceDigest,
 } from "../contracts/validators";
-import { parseProbabilisticIntent } from "./intentIntake";
+import {
+  resolveStage1IntentWithClassifier,
+  type Stage1IntentClassifier,
+} from "./intentIntake";
 import { computeCanonicalSha256 } from "./outcomeDigest";
 import {
   type DownstreamExecutionResult,
@@ -59,6 +62,11 @@ export interface AxrRunSnapshot {
   withheldCapabilities: string[];
   rpasModeLabel: string;
   boundaryFailClosed: boolean;
+  stage1Classifier?: {
+    classifierName: string;
+    classifierFailed: boolean;
+    timedOut: boolean;
+  };
 }
 
 export interface RunAxrPipelineInput {
@@ -487,44 +495,62 @@ export interface RunAxrFromPromptInput {
   subject: RpasSubjectInput;
   policyFixture: RpasPolicyFixture;
   rpasClient?: RpasBoundaryClient;
+  classifier?: Stage1IntentClassifier;
+  classifierTimeoutMs?: number;
   nowIso: string;
 }
 
 /**
  * End-to-end probabilistic Stage 1 intake -> deterministic RPAS Stages 2-7.
- * Ambiguous or governance-bypass prompts fail closed before capability/execution grants.
+ * Ambiguous, timed-out, tampered, or governance-bypass prompts fail closed
+ * before capability/execution grants without silently falling back to regex matching.
  */
 export async function runAxrPipelineFromPrompt(
   input: RunAxrFromPromptInput
 ): Promise<AxrRunSnapshot> {
-  const parsed = parseProbabilisticIntent(input.rawPrompt);
+  const resolved = await resolveStage1IntentWithClassifier({
+    rawPrompt: input.rawPrompt,
+    classifier: input.classifier,
+    timeoutMs: input.classifierTimeoutMs,
+  });
   const snapshot = await runAxrPipeline({
     experienceId: input.experienceId,
     correlationId: input.correlationId,
     durableStateRef: input.durableStateRef,
     manifest: input.manifest,
-    requestedCapabilityId: parsed.candidateCapabilityId,
-    requestedAction: parsed.suggestedAction,
-    resourceScope: parsed.resourceScope,
-    intent: parsed.intent,
+    requestedCapabilityId: resolved.candidateCapabilityId,
+    requestedAction: resolved.suggestedAction,
+    resourceScope: resolved.resourceScope,
+    intent: resolved.intent,
     rawContext: input.rawContext,
     subject: input.subject,
-    policyFixture: parsed.requiresClarification
+    policyFixture: resolved.requiresClarification
       ? { mode: "deny" }
       : input.policyFixture,
     rpasClient: input.rpasClient,
     nowIso: input.nowIso,
   });
 
-  if (parsed.requiresClarification && snapshot.stageTrace[0]) {
+  if (resolved.requiresClarification && snapshot.stageTrace[0]) {
     snapshot.stageTrace[0] = {
       stage: "intent_resolution",
       status: "blocked_fail_closed",
       summary:
-        parsed.clarificationReason ??
+        resolved.clarificationReason ??
         "Probabilistic Stage 1 intent failed closed pending clarification.",
     };
   }
+  if (resolved.classifierFailed) {
+    snapshot.boundaryFailClosed = true;
+    if (resolved.clarificationReason) {
+      snapshot.activeSlot.fallbackReason = resolved.clarificationReason;
+    }
+  }
+  snapshot.stage1Classifier = {
+    classifierName: resolved.classifierName,
+    classifierFailed: resolved.classifierFailed,
+    timedOut: resolved.timedOut,
+  };
   return snapshot;
 }
 

@@ -7,6 +7,7 @@ import {
   type SupportedProviderId,
 } from "../catalog/providerManifests";
 import type { ContinuityHandoff } from "../generated/contracts";
+import type { Stage1IntentClassifier } from "../runtime/intentIntake";
 import {
   createContinuityHandoff,
   resumeFromContinuityHandoff,
@@ -145,6 +146,8 @@ export async function executeScenario(
     rpasClient?: RpasBoundaryClient;
     rawPrompt?: string;
     promptProviderId?: SupportedProviderId;
+    stage1Classifier?: Stage1IntentClassifier;
+    classifierTimeoutMs?: number;
   }
 ): Promise<ScenarioResult> {
   const manifests = getValidatedManifests();
@@ -455,6 +458,8 @@ export async function executeScenario(
         },
         policyFixture: { mode: "allow" },
         rpasClient,
+        classifier: options?.stage1Classifier,
+        classifierTimeoutMs: options?.classifierTimeoutMs,
         nowIso: BASE_NOW,
       });
       return {
