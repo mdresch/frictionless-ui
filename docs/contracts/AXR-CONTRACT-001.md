@@ -48,6 +48,7 @@ Per the [FUI-ADR-001 Architectural Review](../adr/reviews/FUI-ADR-001-architectu
   - `containsAuthority` MUST be `false`.
   - MUST include at least one accessible, keyboard-navigable fallback capability matching `supportedFallbackSlot`.
   - Declares authorization and context *requirements* only; never holds grants, user context, or session state.
+  - **Shared Normalized Capability-ID Parity:** Providers share a normalized capability catalog (`capabilityId`, such as `cap.intent.input.dialog`, `cap.governance.exception-review`, `cap.audit.trail`, and `cap.fallback.accessible`). When a selected provider lacks a requested capability slot, AXR MUST fail closed to the provider's accessible fallback (`supportedFallbackSlot`) rather than substituting an unverified action.
 
 ### 2. `ExperienceInstance` (Active Workflow State)
 - **Schema:** [experience-instance.schema.json](../../schemas/axr-contract-001/experience-instance.schema.json)

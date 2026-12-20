@@ -112,6 +112,11 @@ class ContractGuardTests(unittest.TestCase):
             "rpasGrant",
             "grantedCapabilities",
             "grantedPermissions",
+            "authzShadow",
+            "tokenRef",
+            "myTokenRef",
+            "entitlements",
+            "shadowPerm",
         ]
 
         for key in forbidden_keys:
@@ -132,6 +137,16 @@ class ContractGuardTests(unittest.TestCase):
                     list(self.handoff_validator.iter_errors(handoff)),
                     f"Expected ContinuityHandoff to reject nested draft key {key!r}",
                 )
+
+    def test_future_shadow_keys_rejected_while_benign_ui_props_remain_allowed(self) -> None:
+        exp = copy.deepcopy(self.exp_base)
+        exp["nonSensitiveContext"]["permanentNotice"] = "Invoice review SLA 24h"
+        self.assertEqual(list(self.exp_validator.iter_errors(exp)), [])
+
+        for shadow_key in ("authzShadow", "tokenRef", "entitlements", "shadowGrant"):
+            bad = copy.deepcopy(exp)
+            bad["nonSensitiveContext"][shadow_key] = "shadow-value"
+            self.assertTrue(list(self.exp_validator.iter_errors(bad)))
 
     def test_duplicate_json_keys_rejected(self) -> None:
         with self.assertRaises(ValueError):
