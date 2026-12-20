@@ -1,8 +1,10 @@
 # FUI-ADR-001: Intent-Native Adaptive Experience Architecture
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
+- **Accepted Date:** 2026-12-20
 - **Supersedes:** None
+- **Ratification Evidence:** [v0.3 Release Handoff](../releases/v0.3-ratified-architecture.md) (`AXR-POC-001` Gates 1–3)
 - **Review Record:** [FUI-ADR-001 Architectural Review](reviews/FUI-ADR-001-architectural-review.md)
 - **Related:** [FUI-ADR-002](FUI-ADR-002-continuous-fail-closed-governance.md), [AXR-CONTRACT-001](../contracts/AXR-CONTRACT-001.md), [AXR-CONTRACT-002](../contracts/AXR-CONTRACT-002.md)
 

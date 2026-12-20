@@ -31,15 +31,16 @@ Intent Resolution
 | Artifact / Path | Role | Status / Scope |
 | :--- | :--- | :--- |
 | [docs/architecture/axr-overview.md](docs/architecture/axr-overview.md) | Paradigm shift, AXR/RPAS boundary, 7-stage pipeline, and `AXR-POC-001` roadmap | Architecture overview |
-| [FUI-ADR-001](docs/adr/FUI-ADR-001-axr-runtime-layering.md) | Intent-Native Adaptive Experience Architecture | `Proposed` (see [Review](docs/adr/reviews/FUI-ADR-001-architectural-review.md)) |
+| [FUI-ADR-001](docs/adr/FUI-ADR-001-axr-runtime-layering.md) | Intent-Native Adaptive Experience Architecture | `Accepted` (see [Review](docs/adr/reviews/FUI-ADR-001-architectural-review.md)) |
 | [AXR-CONTRACT-001](docs/contracts/AXR-CONTRACT-001.md) | Component Provider Contract (`v0.1` 6-part spec → `v0.2` 4-object isolation) | Specification |
-| [FUI-ADR-002](docs/adr/FUI-ADR-002-continuous-fail-closed-governance.md) | Fail-Closed Governance and Authorization Boundary | `Proposed` |
+| [FUI-ADR-002](docs/adr/FUI-ADR-002-continuous-fail-closed-governance.md) | Fail-Closed Governance and Authorization Boundary | `Accepted` |
 | [AXR-CONTRACT-002](docs/contracts/AXR-CONTRACT-002.md) | Experience State and Continuity (`ContinuityHandoff`) | Specification |
 | [schemas/README.md](schemas/README.md) | Draft 2020-12 JSON Schemas enforcing contract invariants | Validation schemas |
 | [examples/](examples/) | Valid and intentionally invalid reference payloads | Contract verification |
 | [poc/axr-poc-001/README.md](poc/axr-poc-001/README.md) | `AXR-POC-001`: React + Vite + Vitest reference runtime & Radix/MUI/Fluent UI adapters | Reference POC |
 | [docs/releases/v0.1-axr-poc-001.md](docs/releases/v0.1-axr-poc-001.md) | `v0.1` release handoff notes, verification counts, and known POC boundaries | Release `v0.1` |
 | [docs/releases/v0.2-rpas-boundary-and-splitting.md](docs/releases/v0.2-rpas-boundary-and-splitting.md) | `v0.2` handoff notes, HTTP RPAS boundary, split chunk metrics, and ADR promotion audit | Release `v0.2` |
+| [docs/releases/v0.3-ratified-architecture.md](docs/releases/v0.3-ratified-architecture.md) | `v0.3` handoff notes closing Gates 1–3 and promoting `FUI-ADR-001` & `FUI-ADR-002` to `Accepted` | Release `v0.3` |
 | [scripts/validate_repo.py](scripts/validate_repo.py) | Automated validator for schemas, examples, and documentation links | Tooling |
 
 ## Validating Contracts & Schemas

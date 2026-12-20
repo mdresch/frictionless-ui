@@ -1,8 +1,10 @@
 # FUI-ADR-002: Fail-Closed Governance and Authorization Boundary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
+- **Accepted Date:** 2026-12-20
 - **Supersedes:** None
+- **Ratification Evidence:** [v0.3 Release Handoff](../releases/v0.3-ratified-architecture.md) (`AXR-POC-001` Gates 1–3)
 - **Related:** [FUI-ADR-001](FUI-ADR-001-axr-runtime-layering.md), [FUI-ADR-001 Review](reviews/FUI-ADR-001-architectural-review.md), [AXR-CONTRACT-001](../contracts/AXR-CONTRACT-001.md), [AXR-CONTRACT-002](../contracts/AXR-CONTRACT-002.md)
 
 ## Context
