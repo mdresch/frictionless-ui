@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "rpas:server": "node server/rpasServer.mjs",
     "codegen": "node scripts/generate-types.mjs",
     "codegen:check": "node scripts/generate-types.mjs --check",
     "typecheck": "tsc --noEmit",

@@ -20,13 +20,11 @@ import {
   validateOutcomeEvidence,
 } from "../contracts/validators";
 import {
-  evaluateRpasExposureForContext,
-  evaluateRpasGovernance,
-  filterCapabilitiesByRpas,
-  type RpasPolicyFixture,
-  type RpasSubjectInput,
-  verifyExecutionBoundary,
-} from "./rpasEngine";
+  InProcessRpasTransport,
+  RpasBoundaryClient,
+  verifyRunCorrelation,
+} from "./rpasClient";
+import type { RpasPolicyFixture, RpasSubjectInput } from "./rpasEngine";
 
 export interface StageTraceEntry {
   stage: AXRStage;
@@ -52,6 +50,8 @@ export interface AxrRunSnapshot {
   activeSlot: ActiveSurfaceSlot;
   redactedContextFields: string[];
   withheldCapabilities: string[];
+  rpasModeLabel: string;
+  boundaryFailClosed: boolean;
 }
 
 export interface RunAxrPipelineInput {
@@ -73,12 +73,18 @@ export interface RunAxrPipelineInput {
   subject: RpasSubjectInput;
   policyFixture: RpasPolicyFixture;
   downstreamBusinessOutcome?: "achieved" | "not_achieved";
+  rpasClient?: RpasBoundaryClient;
   nowIso: string;
 }
 
-export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
+export async function runAxrPipeline(
+  input: RunAxrPipelineInput
+): Promise<AxrRunSnapshot> {
+  const client =
+    input.rpasClient ?? new RpasBoundaryClient(new InProcessRpasTransport());
   const stageTrace: StageTraceEntry[] = [];
   const nowMs = Date.parse(input.nowIso);
+  let anyBoundaryFailClosed = false;
 
   // Stage 1: Intent Resolution (probabilistic intent never creates permissions)
   stageTrace.push({
@@ -101,40 +107,53 @@ export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
 
   // Stage 2: Context Resolution + RPAS exposure check
   const exposureBasis = targetCap ?? fallbackCap;
-  const { clearedContext, redactedFields } = evaluateRpasExposureForContext(
-    input.subject,
-    exposureBasis,
-    input.rawContext
-  );
+  const exposureRes = await client.checkContextExposure({
+    subject: input.subject,
+    capability: exposureBasis,
+    rawContext: input.rawContext,
+  });
+  if (exposureRes.boundaryFailClosed) {
+    anyBoundaryFailClosed = true;
+  }
+
   stageTrace.push({
     stage: "context_resolution",
-    status: "passed",
-    summary:
-      redactedFields.length > 0
-        ? `RPAS redacted ${redactedFields.length} field(s) [${redactedFields.join(", ")}] under ${exposureBasis.contextRequirements.permittedInformationExposure} exposure.`
-        : `Collected ${Object.keys(clearedContext).length} RPAS-cleared non-sensitive context attribute(s).`,
+    status: exposureRes.boundaryFailClosed ? "blocked_fail_closed" : "passed",
+    summary: exposureRes.boundaryFailClosed
+      ? `RPAS boundary failed closed on context check (${exposureRes.boundaryError ?? "unavailable"}); redacted all ${exposureRes.redactedFields.length} field(s).`
+      : exposureRes.redactedFields.length > 0
+        ? `RPAS redacted ${exposureRes.redactedFields.length} field(s) [${exposureRes.redactedFields.join(", ")}] under ${exposureBasis.contextRequirements.permittedInformationExposure} exposure.`
+        : `Collected ${Object.keys(exposureRes.clearedContext).length} RPAS-cleared non-sensitive context attribute(s).`,
   });
 
   // Stage 3: Capability Discovery + RPAS visibility filter
-  const { discoveredCapabilities, withheldCapabilities } =
-    filterCapabilitiesByRpas(
-      input.manifest,
-      input.subject,
-      input.policyFixture
-    );
-  const discoveredCap = discoveredCapabilities.find(
+  const discoveryRes = await client.filterCapabilities({
+    manifest: input.manifest,
+    subject: input.subject,
+    policyFixture: input.policyFixture,
+  });
+  if (discoveryRes.boundaryFailClosed) {
+    anyBoundaryFailClosed = true;
+  }
+
+  const discoveredCap = discoveryRes.discoveredCapabilities.find(
     (c) => c.capabilityId === input.requestedCapabilityId
   );
   const parityMatched = Boolean(targetCap && discoveredCap);
 
   stageTrace.push({
     stage: "capability_discovery",
-    status: parityMatched ? "passed" : "blocked_fail_closed",
-    summary: !targetCap
-      ? `Provider '${input.manifest.providerId}' lacks normalized slot '${input.requestedCapabilityId}'; parity check triggers accessible fallback.`
-      : !discoveredCap
-        ? `RPAS withheld '${input.requestedCapabilityId}' during discovery for assurance='${input.subject.assuranceLevel}'.`
-        : `Discovered compatible capability '${discoveredCap.componentName}' (${discoveredCap.capabilityId}).`,
+    status:
+      parityMatched && !discoveryRes.boundaryFailClosed
+        ? "passed"
+        : "blocked_fail_closed",
+    summary: discoveryRes.boundaryFailClosed
+      ? `RPAS discovery boundary failed closed (${discoveryRes.boundaryError ?? "unavailable"}); restricted to fallback-only slots.`
+      : !targetCap
+        ? `Provider '${input.manifest.providerId}' lacks normalized slot '${input.requestedCapabilityId}'; parity check triggers accessible fallback.`
+        : !discoveredCap
+          ? `RPAS withheld '${input.requestedCapabilityId}' during discovery for assurance='${input.subject.assuranceLevel}'.`
+          : `Discovered compatible capability '${discoveredCap.componentName}' (${discoveredCap.capabilityId}).`,
   });
 
   // Stage 4: Experience Composition (unprivileged plan; zero embedded grants)
@@ -176,7 +195,7 @@ export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
     activeProviderId: input.manifest.providerId,
     activeManifestId: input.manifest.manifestId,
     intent: input.intent,
-    nonSensitiveContext: clearedContext,
+    nonSensitiveContext: exposureRes.clearedContext as ExperienceInstance["nonSensitiveContext"],
     composedSurfaces,
     nonSensitiveProgress: {
       completedSteps: [
@@ -192,7 +211,7 @@ export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
     updatedAt: input.nowIso,
   });
 
-  const decision = evaluateRpasGovernance({
+  const evalRes = await client.evaluateGovernance({
     experience: preDecisionInstance,
     manifest: input.manifest,
     requestedCapabilityId: input.requestedCapabilityId,
@@ -203,27 +222,42 @@ export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
     policyFixture: input.policyFixture,
     nowIso: input.nowIso,
   });
+  if (evalRes.boundaryFailClosed) {
+    anyBoundaryFailClosed = true;
+  }
+  const decision = evalRes.decision;
 
-  const stage5Allowed = decision.verdict === "allow" && parityMatched;
+  const stage5Allowed =
+    decision.verdict === "allow" &&
+    parityMatched &&
+    !exposureRes.boundaryFailClosed &&
+    !discoveryRes.boundaryFailClosed &&
+    !evalRes.boundaryFailClosed;
+
   stageTrace.push({
     stage: "governance_evaluation",
     status: stage5Allowed ? "passed" : "blocked_fail_closed",
-    summary: stage5Allowed
-      ? `RPAS issued '${decision.verdict}' (${decision.decisionId}) scoped to '${decision.resourceScope}'.`
-      : `RPAS failed closed with '${decision.verdict}' (fallbackMode=${decision.fallbackMode}).`,
+    summary: evalRes.boundaryFailClosed
+      ? `RPAS governance boundary failed closed (${evalRes.boundaryError ?? "unavailable"}); fallbackMode=${decision.fallbackMode}.`
+      : stage5Allowed
+        ? `RPAS issued '${decision.verdict}' (${decision.decisionId}) scoped to '${decision.resourceScope}'.`
+        : `RPAS failed closed with '${decision.verdict}' (fallbackMode=${decision.fallbackMode}).`,
   });
 
   // Stage 6: Execution Orchestration (independent RPAS boundary verification)
   const execClockIso = new Date(
     nowMs + (input.policyFixture.forceExpiredDecision ? 2000 : 100)
   ).toISOString();
-  const boundaryCheck = verifyExecutionBoundary({
+  const boundaryCheck = await client.verifyExecution({
     decision,
     experience: preDecisionInstance,
     capabilityId: input.requestedCapabilityId,
     requestedAction: input.requestedAction,
     nowIso: execClockIso,
   });
+  if (boundaryCheck.boundaryFailClosed) {
+    anyBoundaryFailClosed = true;
+  }
 
   const executionAllowed = stage5Allowed && boundaryCheck.allowed;
   stageTrace.push({
@@ -318,30 +352,35 @@ export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
     updatedAt: verifiedIso,
   });
 
-  const fallbackReason = !targetCap
-    ? `Missing capability '${input.requestedCapabilityId}' on '${input.manifest.providerId}'`
-    : !discoveredCap
-      ? `Capability '${input.requestedCapabilityId}' withheld at Stage 3`
-      : !executionAllowed
-        ? boundaryCheck.reason
-        : undefined;
+  verifyRunCorrelation(finalExperience, decision, outcomeEvidence);
 
-  const activeSlot: ActiveSurfaceSlot = executionAllowed && discoveredCap
-    ? {
-        providerId: input.manifest.providerId as SupportedProviderId,
-        capabilityId: discoveredCap.capabilityId as NormalizedCapabilityId,
-        componentName: discoveredCap.componentName,
-        slotKind: discoveredCap.slotKind,
-        fallbackActive: false,
-      }
-    : {
-        providerId: input.manifest.providerId as SupportedProviderId,
-        capabilityId: CAPABILITY_IDS.ACCESSIBLE_FALLBACK,
-        componentName: fallbackCap.componentName,
-        slotKind: "fallback",
-        fallbackActive: true,
-        fallbackReason,
-      };
+  const fallbackReason = evalRes.boundaryFailClosed
+    ? evalRes.boundaryError
+    : !targetCap
+      ? `Missing capability '${input.requestedCapabilityId}' on '${input.manifest.providerId}'`
+      : !discoveredCap
+        ? `Capability '${input.requestedCapabilityId}' withheld at Stage 3`
+        : !executionAllowed
+          ? boundaryCheck.reason
+          : undefined;
+
+  const activeSlot: ActiveSurfaceSlot =
+    executionAllowed && discoveredCap
+      ? {
+          providerId: input.manifest.providerId as SupportedProviderId,
+          capabilityId: discoveredCap.capabilityId as NormalizedCapabilityId,
+          componentName: discoveredCap.componentName,
+          slotKind: discoveredCap.slotKind,
+          fallbackActive: false,
+        }
+      : {
+          providerId: input.manifest.providerId as SupportedProviderId,
+          capabilityId: CAPABILITY_IDS.ACCESSIBLE_FALLBACK,
+          componentName: fallbackCap.componentName,
+          slotKind: "fallback",
+          fallbackActive: true,
+          fallbackReason,
+        };
 
   return {
     stageTrace,
@@ -350,8 +389,10 @@ export function runAxrPipeline(input: RunAxrPipelineInput): AxrRunSnapshot {
     decision,
     outcomeEvidence,
     activeSlot,
-    redactedContextFields: redactedFields,
-    withheldCapabilities,
+    redactedContextFields: exposureRes.redactedFields,
+    withheldCapabilities: discoveryRes.withheldCapabilities,
+    rpasModeLabel: client.transport.modeLabel,
+    boundaryFailClosed: anyBoundaryFailClosed,
   };
 }
 
@@ -483,12 +524,13 @@ export interface ResumeFromHandoffInput {
   policyFixture: RpasPolicyFixture;
   recollectedContext?: Record<string, unknown>;
   downstreamBusinessOutcome?: "achieved" | "not_achieved";
+  rpasClient?: RpasBoundaryClient;
   nowIso: string;
 }
 
-export function resumeFromContinuityHandoff(
+export async function resumeFromContinuityHandoff(
   input: ResumeFromHandoffInput
-): AxrRunSnapshot {
+): Promise<AxrRunSnapshot> {
   const handoff = validateContinuityHandoff(input.handoff);
 
   // If context expired and fresh context has not been recollected, fail closed at Stage 2.
@@ -508,6 +550,7 @@ export function resumeFromContinuityHandoff(
       rawContext: handoff.nonSensitiveProgress.nonSensitiveDraftState,
       subject: input.subject,
       policyFixture: { mode: "indeterminate_outage" },
+      rpasClient: input.rpasClient,
       nowIso: input.nowIso,
     });
   }
@@ -527,6 +570,7 @@ export function resumeFromContinuityHandoff(
     subject: input.subject,
     policyFixture: input.policyFixture,
     downstreamBusinessOutcome: input.downstreamBusinessOutcome,
+    rpasClient: input.rpasClient,
     nowIso: input.nowIso,
   });
 }

@@ -1,23 +1,61 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ProviderSurfaceRenderer } from "./adapters/ProviderSurfaceRenderer";
+import {
+  HttpRpasTransport,
+  InProcessRpasTransport,
+  RpasBoundaryClient,
+} from "./runtime/rpasClient";
 import {
   SCENARIO_LABELS,
   executeScenario,
   type ScenarioId,
+  type ScenarioResult,
 } from "./scenarios/demoScenarios";
+
+type BoundaryMode = "in-process" | "http-local" | "simulate-timeout";
 
 export const App: React.FC = () => {
   const [scenarioId, setScenarioId] =
     useState<ScenarioId>("radix-to-fluent-allow");
+  const [boundaryMode, setBoundaryMode] = useState<BoundaryMode>("in-process");
   const [recollectedExpiredContext, setRecollectedExpiredContext] =
     useState(false);
+  const [result, setResult] = useState<ScenarioResult | null>(null);
 
-  const result = useMemo(
-    () => executeScenario(scenarioId, { recollectedExpiredContext }),
-    [scenarioId, recollectedExpiredContext]
-  );
+  const rpasClient = useMemo(() => {
+    switch (boundaryMode) {
+      case "http-local":
+        return new RpasBoundaryClient(
+          new HttpRpasTransport("http://127.0.0.1:4180"),
+          { timeoutMs: 2000 }
+        );
+      case "simulate-timeout":
+        return new RpasBoundaryClient(
+          new InProcessRpasTransport({ simulateLatencyMs: 250 }),
+          { timeoutMs: 40 }
+        );
+      case "in-process":
+        return new RpasBoundaryClient(new InProcessRpasTransport());
+    }
+  }, [boundaryMode]);
 
-  const { activeSnapshot, handoff } = result;
+  useEffect(() => {
+    let cancelled = false;
+    executeScenario(scenarioId, {
+      recollectedExpiredContext,
+      rpasClient,
+    }).then((nextResult) => {
+      if (!cancelled) {
+        setResult(nextResult);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [scenarioId, recollectedExpiredContext, rpasClient]);
+
+  const activeSnapshot = result?.activeSnapshot;
+  const handoff = result?.handoff;
 
   return (
     <main
@@ -30,7 +68,7 @@ export const App: React.FC = () => {
         color: "#0f172a",
       }}
     >
-      <header style={{ marginBottom: 24 }}>
+      <header style={{ marginBottom: 20 }}>
         <h1 style={{ margin: "0 0 8px", fontSize: 28 }}>
           AXR-POC-001: Governed Runtime Composition
         </h1>
@@ -41,6 +79,50 @@ export const App: React.FC = () => {
           exposure, authorization, and execution boundaries.
         </p>
       </header>
+
+      <section
+        aria-label="RPAS Boundary Mode"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 8,
+          marginBottom: 14,
+        }}
+      >
+        <span style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>
+          RPAS Boundary:
+        </span>
+        {(
+          [
+            { id: "in-process", label: "In-Process Boundary" },
+            { id: "http-local", label: "HTTP RPAS (127.0.0.1:4180)" },
+            { id: "simulate-timeout", label: "Simulate Timeout (Fail-Closed)" },
+          ] as const
+        ).map((mode) => {
+          const active = mode.id === boundaryMode;
+          return (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setBoundaryMode(mode.id)}
+              aria-pressed={active}
+              style={{
+                padding: "6px 10px",
+                borderRadius: 6,
+                border: active ? "2px solid #0f766e" : "1px solid #cbd5e1",
+                background: active ? "#f0fdfa" : "#ffffff",
+                color: active ? "#115e59" : "#334155",
+                fontSize: 13,
+                fontWeight: active ? 600 : 500,
+                cursor: "pointer",
+              }}
+            >
+              {mode.label}
+            </button>
+          );
+        })}
+      </section>
 
       <section
         aria-label="Scenario Selector"
@@ -78,129 +160,154 @@ export const App: React.FC = () => {
         })}
       </section>
 
-      <section
-        style={{
-          border: "1px solid #e2e8f0",
-          borderRadius: 10,
-          padding: 18,
-          marginBottom: 20,
-          background: "#f8fafc",
-        }}
-      >
-        <h2 style={{ margin: "0 0 6px", fontSize: 20 }}>{result.title}</h2>
-        <p style={{ margin: "0 0 14px", color: "#334155" }}>
-          {result.description}
-        </p>
+      {result && activeSnapshot ? (
+        <>
+          <section
+            style={{
+              border: "1px solid #e2e8f0",
+              borderRadius: 10,
+              padding: 18,
+              marginBottom: 20,
+              background: "#f8fafc",
+            }}
+          >
+            <h2 style={{ margin: "0 0 6px", fontSize: 20 }}>{result.title}</h2>
+            <p style={{ margin: "0 0 14px", color: "#334155" }}>
+              {result.description}
+            </p>
 
-        <ProviderSurfaceRenderer
-          slot={activeSnapshot.activeSlot}
-          experience={activeSnapshot.experience}
-          onTriggerFallbackReauth={() => {
-            if (scenarioId === "expired-context-rollback") {
-              setRecollectedExpiredContext(true);
-            }
-          }}
-        />
-      </section>
+            <ProviderSurfaceRenderer
+              slot={activeSnapshot.activeSlot}
+              experience={activeSnapshot.experience}
+              onTriggerFallbackReauth={() => {
+                if (boundaryMode === "simulate-timeout") {
+                  setBoundaryMode("in-process");
+                }
+                if (scenarioId === "expired-context-rollback") {
+                  setRecollectedExpiredContext(true);
+                }
+              }}
+            />
+          </section>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-          gap: 16,
-        }}
-      >
-        <section
-          aria-label="Seven-Stage Pipeline Trace"
-          style={{
-            border: "1px solid #e2e8f0",
-            borderRadius: 8,
-            padding: 16,
-            background: "#ffffff",
-          }}
-        >
-          <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>
-            7-Stage AXR &amp; RPAS Trace
-          </h3>
-          <ol style={{ margin: 0, paddingLeft: 18 }}>
-            {activeSnapshot.stageTrace.map((entry) => (
-              <li key={entry.stage} style={{ marginBottom: 8 }}>
-                <strong>{entry.stage}</strong>{" "}
-                <span
-                  style={{
-                    fontSize: 12,
-                    padding: "2px 6px",
-                    borderRadius: 4,
-                    background:
-                      entry.status === "passed" ? "#dcfce7" : "#fee2e2",
-                    color: entry.status === "passed" ? "#166534" : "#991b1b",
-                  }}
-                >
-                  {entry.status}
-                </span>
-                <div style={{ fontSize: 13, color: "#475569", marginTop: 2 }}>
-                  {entry.summary}
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+              gap: 16,
+            }}
+          >
+            <section
+              aria-label="Seven-Stage Pipeline Trace"
+              style={{
+                border: "1px solid #e2e8f0",
+                borderRadius: 8,
+                padding: 16,
+                background: "#ffffff",
+              }}
+            >
+              <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>
+                7-Stage AXR &amp; RPAS Trace
+              </h3>
+              <ol style={{ margin: 0, paddingLeft: 18 }}>
+                {activeSnapshot.stageTrace.map((entry) => (
+                  <li key={entry.stage} style={{ marginBottom: 8 }}>
+                    <strong>{entry.stage}</strong>{" "}
+                    <span
+                      style={{
+                        fontSize: 12,
+                        padding: "2px 6px",
+                        borderRadius: 4,
+                        background:
+                          entry.status === "passed" ? "#dcfce7" : "#fee2e2",
+                        color:
+                          entry.status === "passed" ? "#166534" : "#991b1b",
+                      }}
+                    >
+                      {entry.status}
+                    </span>
+                    <div
+                      style={{ fontSize: 13, color: "#475569", marginTop: 2 }}
+                    >
+                      {entry.summary}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
 
-        <section
-          aria-label="Contract Telemetry"
-          style={{
-            border: "1px solid #e2e8f0",
-            borderRadius: 8,
-            padding: 16,
-            background: "#ffffff",
-          }}
-        >
-          <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>
-            Ajv-Validated Contract Objects
-          </h3>
-          <dl style={{ margin: 0, fontSize: 13 }}>
-            <dt style={{ fontWeight: 600 }}>Active Provider &amp; Slot</dt>
-            <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
-              {activeSnapshot.activeSlot.providerId} /{" "}
-              <code>{activeSnapshot.activeSlot.capabilityId}</code> (fallback=
-              {String(activeSnapshot.activeSlot.fallbackActive)})
-            </dd>
-            <dt style={{ fontWeight: 600 }}>RPAS AuthorizationDecision</dt>
-            <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
-              verdict=<code>{activeSnapshot.decision.verdict}</code>, authority=
-              <code>{activeSnapshot.decision.governanceAuthority}</code>,
-              transferable=
-              <code>
-                {String(activeSnapshot.decision.transferableAcrossProviders)}
-              </code>
-            </dd>
-            <dt style={{ fontWeight: 600 }}>OutcomeEvidence (Stage 7)</dt>
-            <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
-              executionCompletionStatus=
-              <code>
-                {activeSnapshot.outcomeEvidence.executionCompletionStatus}
-              </code>
-              , businessOutcomeStatus=
-              <code>{activeSnapshot.outcomeEvidence.businessOutcomeStatus}</code>
-            </dd>
-            {handoff && (
-              <>
-                <dt style={{ fontWeight: 600 }}>
-                  ContinuityHandoff (AXR-CONTRACT-002)
-                </dt>
+            <section
+              aria-label="Contract Telemetry"
+              style={{
+                border: "1px solid #e2e8f0",
+                borderRadius: 8,
+                padding: 16,
+                background: "#ffffff",
+              }}
+            >
+              <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>
+                Ajv-Validated Contract Objects
+              </h3>
+              <dl style={{ margin: 0, fontSize: 13 }}>
+                <dt style={{ fontWeight: 600 }}>RPAS Boundary Transport</dt>
                 <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
-                  inheritedPermissionsAllowed=
-                  <code>{String(handoff.inheritedPermissionsAllowed)}</code>,
-                  minimumResumeStage=<code>{handoff.minimumResumeStage}</code>,
-                  contextState=<code>{handoff.contextFreshness.contextState}</code>
-                  , scopeTransition=
-                  <code>{handoff.scopeTransition.scopeTransitionKind}</code>
+                  <code>{activeSnapshot.rpasModeLabel}</code>{" "}
+                  (boundaryFailClosed=
+                  <code>{String(activeSnapshot.boundaryFailClosed)}</code>)
                 </dd>
-              </>
-            )}
-          </dl>
-        </section>
-      </div>
+                <dt style={{ fontWeight: 600 }}>Active Provider &amp; Slot</dt>
+                <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
+                  {activeSnapshot.activeSlot.providerId} /{" "}
+                  <code>{activeSnapshot.activeSlot.capabilityId}</code>{" "}
+                  (fallback=
+                  {String(activeSnapshot.activeSlot.fallbackActive)})
+                </dd>
+                <dt style={{ fontWeight: 600 }}>RPAS AuthorizationDecision</dt>
+                <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
+                  verdict=<code>{activeSnapshot.decision.verdict}</code>,
+                  authority=
+                  <code>{activeSnapshot.decision.governanceAuthority}</code>,
+                  transferable=
+                  <code>
+                    {String(
+                      activeSnapshot.decision.transferableAcrossProviders
+                    )}
+                  </code>
+                </dd>
+                <dt style={{ fontWeight: 600 }}>OutcomeEvidence (Stage 7)</dt>
+                <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
+                  executionCompletionStatus=
+                  <code>
+                    {activeSnapshot.outcomeEvidence.executionCompletionStatus}
+                  </code>
+                  , businessOutcomeStatus=
+                  <code>
+                    {activeSnapshot.outcomeEvidence.businessOutcomeStatus}
+                  </code>
+                </dd>
+                {handoff && (
+                  <>
+                    <dt style={{ fontWeight: 600 }}>
+                      ContinuityHandoff (AXR-CONTRACT-002)
+                    </dt>
+                    <dd style={{ margin: "2px 0 8px", color: "#334155" }}>
+                      inheritedPermissionsAllowed=
+                      <code>{String(handoff.inheritedPermissionsAllowed)}</code>
+                      , minimumResumeStage=
+                      <code>{handoff.minimumResumeStage}</code>, contextState=
+                      <code>{handoff.contextFreshness.contextState}</code>,
+                      scopeTransition=
+                      <code>{handoff.scopeTransition.scopeTransitionKind}</code>
+                    </dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          </div>
+        </>
+      ) : (
+        <p role="status">Evaluating RPAS governance boundary...</p>
+      )}
     </main>
   );
 };

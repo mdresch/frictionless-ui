@@ -6,6 +6,8 @@
 *.yaml text eol=lf
 *.ts text eol=lf
 *.tsx text eol=lf
+*.mts text eol=lf
+*.d.mts text eol=lf
 *.mjs text eol=lf
 *.html text eol=lf
 .gitattributes text eol=lf

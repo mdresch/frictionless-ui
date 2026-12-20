@@ -13,6 +13,9 @@ import type {
   ProviderManifest,
 } from "../generated/contracts";
 import { ACTION_CLASS_RANK } from "../catalog/capabilityCatalog";
+import { ContractValidationError, parseContractJson } from "./jsonGuard.mjs";
+
+export { ContractValidationError, parseContractJson };
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -32,137 +35,6 @@ const validateEvidenceSchema = ajv.compile<OutcomeEvidence>(
 const validateHandoffSchema = ajv.compile<ContinuityHandoff>(
   continuityHandoffSchema
 );
-
-export class ContractValidationError extends Error {
-  readonly objectType: string;
-  readonly details: string[];
-
-  constructor(objectType: string, details: string[]) {
-    super(`${objectType} validation failed: ${details.join("; ")}`);
-    this.name = "ContractValidationError";
-    this.objectType = objectType;
-    this.details = details;
-  }
-}
-
-/**
- * Parse raw JSON while rejecting duplicate object keys at any nesting depth,
- * matching `scripts/validate_repo.py` ingestion invariants.
- */
-export function parseContractJson(rawJson: string): unknown {
-  let index = 0;
-  const len = rawJson.length;
-
-  const skipWs = () => {
-    while (index < len && /\s/.test(rawJson[index])) {
-      index += 1;
-    }
-  };
-
-  const scanString = (): string => {
-    const start = index;
-    index += 1; // opening quote
-    while (index < len) {
-      const ch = rawJson[index];
-      if (ch === "\\") {
-        index += 2;
-        continue;
-      }
-      if (ch === '"') {
-        index += 1;
-        return JSON.parse(rawJson.slice(start, index)) as string;
-      }
-      index += 1;
-    }
-    throw new ContractValidationError("JsonInput", ["Unterminated JSON string"]);
-  };
-
-  const scanValue = (): void => {
-    skipWs();
-    if (index >= len) {
-      throw new ContractValidationError("JsonInput", ["Unexpected end of JSON"]);
-    }
-    const ch = rawJson[index];
-    if (ch === "{") {
-      index += 1;
-      skipWs();
-      const seenKeys = new Set<string>();
-      if (rawJson[index] === "}") {
-        index += 1;
-        return;
-      }
-      while (index < len) {
-        skipWs();
-        if (rawJson[index] !== '"') {
-          throw new ContractValidationError("JsonInput", ["Expected JSON object key"]);
-        }
-        const key = scanString();
-        if (seenKeys.has(key)) {
-          throw new ContractValidationError("JsonInput", [
-            `Duplicate JSON key '${key}'`,
-          ]);
-        }
-        seenKeys.add(key);
-        skipWs();
-        if (rawJson[index] !== ":") {
-          throw new ContractValidationError("JsonInput", ["Expected ':' after key"]);
-        }
-        index += 1;
-        scanValue();
-        skipWs();
-        if (rawJson[index] === ",") {
-          index += 1;
-          continue;
-        }
-        if (rawJson[index] === "}") {
-          index += 1;
-          return;
-        }
-        throw new ContractValidationError("JsonInput", ["Expected ',' or '}' in object"]);
-      }
-    } else if (ch === "[") {
-      index += 1;
-      skipWs();
-      if (rawJson[index] === "]") {
-        index += 1;
-        return;
-      }
-      while (index < len) {
-        scanValue();
-        skipWs();
-        if (rawJson[index] === ",") {
-          index += 1;
-          continue;
-        }
-        if (rawJson[index] === "]") {
-          index += 1;
-          return;
-        }
-        throw new ContractValidationError("JsonInput", ["Expected ',' or ']' in array"]);
-      }
-    } else if (ch === '"') {
-      scanString();
-    } else {
-      while (
-        index < len &&
-        !/[\s,}\]]/.test(rawJson[index])
-      ) {
-        index += 1;
-      }
-    }
-  };
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch (err) {
-    throw new ContractValidationError("JsonInput", [
-      err instanceof Error ? err.message : "Invalid JSON",
-    ]);
-  }
-  scanValue();
-  return parsed;
-}
 
 export function verifyRunCorrelation(
   experience: ExperienceInstance,
@@ -302,7 +174,8 @@ export function validateContinuityHandoff(data: unknown): ContinuityHandoff {
         );
       }
 
-      const priorRank = ACTION_CLASS_RANK[handoff.scopeTransition.priorActionClass];
+      const priorRank =
+        ACTION_CLASS_RANK[handoff.scopeTransition.priorActionClass];
       const targetRank =
         ACTION_CLASS_RANK[handoff.scopeTransition.targetActionClass];
       const kind = handoff.scopeTransition.scopeTransitionKind;

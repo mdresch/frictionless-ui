@@ -35,8 +35,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     }
   });
 
-  it("rejects shadow authority keys via Ajv runtime validation", () => {
-    const res = executeScenario("radix-to-fluent-allow");
+  it("rejects shadow authority keys via Ajv runtime validation", async () => {
+    const res = await executeScenario("radix-to-fluent-allow");
     for (const key of ["authzShadow", "tokenRef", "entitlements"]) {
       const badExp = structuredClone(res.activeSnapshot.experience);
       badExp.nonSensitiveContext[key] = "shadow-value";
@@ -53,8 +53,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     }
   });
 
-  it("completes radix-ui -> fluent-ui swap with fresh RPAS authorization", () => {
-    const res = executeScenario("radix-to-fluent-allow");
+  it("completes radix-ui -> fluent-ui swap with fresh RPAS authorization", async () => {
+    const res = await executeScenario("radix-to-fluent-allow");
     expect(res.sourceSnapshot?.activeSlot.providerId).toBe("radix-ui");
     expect(res.handoff?.inheritedPermissionsAllowed).toBe(false);
     expect(res.handoff?.reverificationRequired).toBe(true);
@@ -69,8 +69,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     );
   });
 
-  it("never promotes high probabilistic confidence to authority when RPAS denies", () => {
-    const res = executeScenario("rpas-deny-low-assurance");
+  it("never promotes high probabilistic confidence to authority when RPAS denies", async () => {
+    const res = await executeScenario("rpas-deny-low-assurance");
     expect(res.activeSnapshot.experience.intent.interpretationMode).toBe(
       "probabilistic"
     );
@@ -85,8 +85,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     );
   });
 
-  it("rolls expired context back to Stage 2 and blocks until recollected", () => {
-    const blocked = executeScenario("expired-context-rollback", {
+  it("rolls expired context back to Stage 2 and blocks until recollected", async () => {
+    const blocked = await executeScenario("expired-context-rollback", {
       recollectedExpiredContext: false,
     });
     expect(blocked.handoff?.contextFreshness.contextState).toBe(
@@ -98,15 +98,15 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     );
     expect(blocked.activeSnapshot.activeSlot.fallbackActive).toBe(true);
 
-    const recovered = executeScenario("expired-context-rollback", {
+    const recovered = await executeScenario("expired-context-rollback", {
       recollectedExpiredContext: true,
     });
     expect(recovered.activeSnapshot.activeSlot.fallbackActive).toBe(false);
     expect(recovered.activeSnapshot.decision.verdict).toBe("allow");
   });
 
-  it("supports scope reduction (approve -> read) without inherited permissions", () => {
-    const res = executeScenario("scope-reduction-approve-to-read");
+  it("supports scope reduction (approve -> read) without inherited permissions", async () => {
+    const res = await executeScenario("scope-reduction-approve-to-read");
     expect(res.handoff?.scopeTransition.scopeTransitionKind).toBe("reduced");
     expect(res.handoff?.scopeTransition.priorActionClass).toBe("approve");
     expect(res.handoff?.scopeTransition.targetActionClass).toBe("read");
@@ -115,8 +115,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     expect(res.activeSnapshot.activeSlot.fallbackActive).toBe(false);
   });
 
-  it("fails closed to accessible fallback when provider lacks normalized capability slot", () => {
-    const res = executeScenario("missing-slot-mui-fallback");
+  it("fails closed to accessible fallback when provider lacks normalized capability slot", async () => {
+    const res = await executeScenario("missing-slot-mui-fallback");
     expect(res.activeSnapshot.activeSlot.providerId).toBe("mui");
     expect(res.activeSnapshot.activeSlot.fallbackActive).toBe(true);
     expect(res.activeSnapshot.activeSlot.capabilityId).toBe(
@@ -125,8 +125,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     expect(res.activeSnapshot.decision.verdict).toBe("fail_closed_fallback");
   });
 
-  it("distinguishes completed execution from unachieved business outcome", () => {
-    const res = executeScenario("completed-business-not-achieved");
+  it("distinguishes completed execution from unachieved business outcome", async () => {
+    const res = await executeScenario("completed-business-not-achieved");
     expect(res.activeSnapshot.outcomeEvidence.executionCompletionStatus).toBe(
       "completed"
     );
@@ -135,8 +135,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     );
   });
 
-  it("rejects expired or scope-mismatched decisions at Stage 6 execution boundary", () => {
-    const res = executeScenario("radix-to-fluent-allow");
+  it("rejects expired or scope-mismatched decisions at Stage 6 execution boundary", async () => {
+    const res = await executeScenario("radix-to-fluent-allow");
     const expiredCheck = verifyExecutionBoundary({
       decision: res.activeSnapshot.decision,
       experience: res.activeSnapshot.experience,
@@ -198,7 +198,7 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     expect(invalidCount).toBe(10);
   });
 
-  it("rejects duplicate JSON keys at runtime and verifies run correlation", () => {
+  it("rejects duplicate JSON keys at runtime and verifies run correlation", async () => {
     expect(() =>
       parseContractJson('{"verdict":"deny","verdict":"allow"}')
     ).toThrow(ContractValidationError);
@@ -206,7 +206,7 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
       parseContractJson('{"nested":{"ab":1,"a\\u0062":2}}')
     ).toThrow(ContractValidationError);
 
-    const res = executeScenario("radix-to-fluent-allow");
+    const res = await executeScenario("radix-to-fluent-allow");
     expect(() =>
       verifyRunCorrelation(
         res.activeSnapshot.experience,

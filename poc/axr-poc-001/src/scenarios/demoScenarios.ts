@@ -10,6 +10,10 @@ import {
   runAxrPipeline,
   type AxrRunSnapshot,
 } from "../runtime/axrRuntime";
+import {
+  InProcessRpasTransport,
+  RpasBoundaryClient,
+} from "../runtime/rpasClient";
 
 export type ScenarioId =
   | "radix-to-fluent-allow"
@@ -59,10 +63,11 @@ export const SCENARIO_LABELS: Array<{ id: ScenarioId; label: string }> = [
 
 const BASE_NOW = "2026-12-20T18:00:00Z";
 
-function runRadixIntake(
+async function runRadixIntake(
   manifests: ReturnType<typeof getValidatedManifests>,
-  assuranceLevel: "low" | "medium" | "high" = "medium"
-): AxrRunSnapshot {
+  assuranceLevel: "low" | "medium" | "high" = "medium",
+  rpasClient?: RpasBoundaryClient
+): Promise<AxrRunSnapshot> {
   return runAxrPipeline({
     experienceId: "exp-poc-4821",
     correlationId: "corr-poc-4821",
@@ -92,19 +97,25 @@ function runRadixIntake(
       assuranceLevel,
     },
     policyFixture: { mode: "allow" },
+    rpasClient,
     nowIso: BASE_NOW,
   });
 }
 
-export function executeScenario(
+export async function executeScenario(
   id: ScenarioId,
-  options?: { recollectedExpiredContext?: boolean }
-): ScenarioResult {
+  options?: {
+    recollectedExpiredContext?: boolean;
+    rpasClient?: RpasBoundaryClient;
+  }
+): Promise<ScenarioResult> {
   const manifests = getValidatedManifests();
+  const rpasClient =
+    options?.rpasClient ?? new RpasBoundaryClient(new InProcessRpasTransport());
 
   switch (id) {
     case "radix-to-fluent-allow": {
-      const source = runRadixIntake(manifests, "high");
+      const source = await runRadixIntake(manifests, "high", rpasClient);
       const handoff = createContinuityHandoff({
         sourceSnapshot: source,
         targetManifest: manifests["fluent-ui"],
@@ -116,7 +127,7 @@ export function executeScenario(
         contextExpiresAt: "2026-12-20T18:10:00Z",
         nowIso: "2026-12-20T18:01:00Z",
       });
-      const resumed = resumeFromContinuityHandoff({
+      const resumed = await resumeFromContinuityHandoff({
         handoff,
         targetManifest: manifests["fluent-ui"],
         requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
@@ -128,6 +139,7 @@ export function executeScenario(
           assuranceLevel: "high",
         },
         policyFixture: { mode: "allow" },
+        rpasClient,
         nowIso: "2026-12-20T18:01:05Z",
       });
       return {
@@ -142,7 +154,7 @@ export function executeScenario(
     }
 
     case "rpas-deny-low-assurance": {
-      const snapshot = runAxrPipeline({
+      const snapshot = await runAxrPipeline({
         experienceId: "exp-poc-deny-4821",
         correlationId: "corr-poc-deny-4821",
         durableStateRef: "state-durable-deny-1",
@@ -168,6 +180,7 @@ export function executeScenario(
           assuranceLevel: "low",
         },
         policyFixture: { mode: "deny" },
+        rpasClient,
         nowIso: BASE_NOW,
       });
       return {
@@ -180,7 +193,7 @@ export function executeScenario(
     }
 
     case "expired-context-rollback": {
-      const source = runRadixIntake(manifests, "high");
+      const source = await runRadixIntake(manifests, "high", rpasClient);
       const handoff = createContinuityHandoff({
         sourceSnapshot: source,
         targetManifest: manifests["fluent-ui"],
@@ -192,7 +205,7 @@ export function executeScenario(
         contextExpiresAt: "2026-12-20T17:30:00Z",
         nowIso: "2026-12-20T18:01:00Z",
       });
-      const resumed = resumeFromContinuityHandoff({
+      const resumed = await resumeFromContinuityHandoff({
         handoff,
         targetManifest: manifests["fluent-ui"],
         requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
@@ -211,6 +224,7 @@ export function executeScenario(
               tenantId: "tenant-acme",
             }
           : undefined,
+        rpasClient,
         nowIso: "2026-12-20T18:01:05Z",
       });
       return {
@@ -225,7 +239,7 @@ export function executeScenario(
     }
 
     case "scope-reduction-approve-to-read": {
-      const source = runRadixIntake(manifests, "high");
+      const source = await runRadixIntake(manifests, "high", rpasClient);
       const handoff = createContinuityHandoff({
         sourceSnapshot: source,
         targetManifest: manifests["fluent-ui"],
@@ -237,7 +251,7 @@ export function executeScenario(
         contextExpiresAt: "2026-12-20T18:10:00Z",
         nowIso: "2026-12-20T18:01:00Z",
       });
-      const resumed = resumeFromContinuityHandoff({
+      const resumed = await resumeFromContinuityHandoff({
         handoff,
         targetManifest: manifests["fluent-ui"],
         requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
@@ -249,6 +263,7 @@ export function executeScenario(
           assuranceLevel: "high",
         },
         policyFixture: { mode: "allow" },
+        rpasClient,
         nowIso: "2026-12-20T18:01:05Z",
       });
       return {
@@ -263,7 +278,7 @@ export function executeScenario(
     }
 
     case "missing-slot-mui-fallback": {
-      const snapshot = runAxrPipeline({
+      const snapshot = await runAxrPipeline({
         experienceId: "exp-poc-mui-missing-slot",
         correlationId: "corr-poc-mui-missing-slot",
         durableStateRef: "state-durable-mui-missing-1",
@@ -288,6 +303,7 @@ export function executeScenario(
           assuranceLevel: "high",
         },
         policyFixture: { mode: "allow" },
+        rpasClient,
         nowIso: BASE_NOW,
       });
       return {
@@ -300,7 +316,7 @@ export function executeScenario(
     }
 
     case "mui-audit-ledger-allow": {
-      const snapshot = runAxrPipeline({
+      const snapshot = await runAxrPipeline({
         experienceId: "exp-poc-mui-audit",
         correlationId: "corr-poc-mui-audit",
         durableStateRef: "state-durable-mui-audit-1",
@@ -324,6 +340,7 @@ export function executeScenario(
           assuranceLevel: "high",
         },
         policyFixture: { mode: "allow" },
+        rpasClient,
         nowIso: BASE_NOW,
       });
       return {
@@ -336,7 +353,7 @@ export function executeScenario(
     }
 
     case "completed-business-not-achieved": {
-      const snapshot = runAxrPipeline({
+      const snapshot = await runAxrPipeline({
         experienceId: "exp-poc-erp-hold",
         correlationId: "corr-poc-erp-hold",
         durableStateRef: "state-durable-erp-hold-1",
@@ -362,6 +379,7 @@ export function executeScenario(
         },
         policyFixture: { mode: "allow" },
         downstreamBusinessOutcome: "not_achieved",
+        rpasClient,
         nowIso: BASE_NOW,
       });
       return {
