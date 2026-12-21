@@ -19,7 +19,10 @@ import {
   verifyDecisionToken,
   verifySessionToken,
 } from "./cryptoTokens.mjs";
-import { createDurableCheckpointStore } from "./durableCheckpointStore.mjs";
+import {
+  createDurableCheckpointStore,
+  resolveCheckpointStoreFromEnv,
+} from "./durableCheckpointStore.mjs";
 import {
   PayloadTooLargeError,
   assertValid,
@@ -516,16 +519,22 @@ if (isEntrypoint) {
         path.dirname(__filename),
         "../.axr-runtime/rpas-checkpoints.sqlite"
       );
+  const checkpointStore = await resolveCheckpointStoreFromEnv({
+    env: process.env,
+    dbPath: checkpointDbPath,
+    filePath: checkpointFilePath,
+  });
   const handle = await startRpasServer({
     host,
     port,
     oidc,
     enableDevSessionEndpoint: allowDevSession,
     allowDevSessionAuth: allowDevSession,
+    checkpointStore,
     checkpointDbPath,
     checkpointFilePath,
   });
   console.log(
-    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (oidc=${Boolean(oidc)}, devSessionEndpoint=${allowDevSession}, checkpoints: ${checkpointDbPath ?? checkpointFilePath})`
+    `[RPAS] Out-of-process governance boundary listening at ${handle.url} (oidc=${Boolean(oidc)}, devSessionEndpoint=${allowDevSession}, checkpointBackend=${checkpointStore.backend ?? "sqlite"})`
   );
 }

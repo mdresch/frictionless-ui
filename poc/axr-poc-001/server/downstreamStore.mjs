@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseContractJson } from "../src/contracts/jsonGuard.mjs";
+import {
+  evalRedisScript,
+  loadOptionalPgPool,
+  loadOptionalRedisClient,
+  resolveBackendSelection,
+  setRedisKeyIfAbsent,
+} from "./durableCheckpointStore.mjs";
 
 export class ReplayDetectedError extends Error {
   constructor(decisionId) {
@@ -415,6 +422,81 @@ export function createPgDownstreamStore(options) {
   };
 }
 
+const CONSUME_AND_MUTATE_LUA = `
+local nx = redis.call("SET", KEYS[1], ARGV[1], "NX")
+if not nx then
+  return {err = "REPLAY_DETECTED:" .. ARGV[5]}
+end
+
+local configuredErpHold = (ARGV[3] == "1")
+local state = nil
+local rawLedger = redis.call("GET", KEYS[2])
+if rawLedger then
+  local ok, decoded = pcall(cjson.decode, rawLedger)
+  if ok and type(decoded) == "table" then
+    state = decoded
+  end
+end
+
+if not state then
+  local initialStatus = "pending_exception"
+  if configuredErpHold then
+    initialStatus = "erp_hold"
+  end
+  state = {
+    invoiceId = ARGV[9],
+    status = initialStatus,
+    erpHoldActive = configuredErpHold,
+    mutations = {}
+  }
+end
+
+if type(state.mutations) ~= "table" then
+  state.mutations = {}
+end
+
+local effectiveErpHold = configuredErpHold or (state.erpHoldActive == true)
+local nextSeq = #state.mutations + 1
+local executionRecordId = "exec-rec-" .. tostring(nextSeq) .. "-" .. ARGV[4]
+
+local nextStatus = state.status
+local businessOutcomeAchieved = true
+local outcomeSummary = "Downstream execution '" .. ARGV[2] .. "' committed."
+
+if ARGV[2] == "approve_invoice_variance" then
+  if effectiveErpHold then
+    nextStatus = "erp_hold"
+    businessOutcomeAchieved = false
+    outcomeSummary = "Approval request committed, but downstream ERP hold kept invoice 4821 in 'erp_hold'."
+  else
+    nextStatus = "approved"
+    outcomeSummary = "Invoice 4821 approved and settled in downstream ledger."
+  end
+end
+
+state.status = nextStatus
+state.erpHoldActive = effectiveErpHold
+state.mutations[nextSeq] = {
+  executionRecordId = executionRecordId,
+  decisionId = ARGV[5],
+  correlationId = ARGV[6],
+  requestedAction = ARGV[2],
+  actorId = ARGV[7],
+  executedAt = ARGV[8]
+}
+
+redis.call("SET", KEYS[2], cjson.encode(state))
+
+return cjson.encode({
+  executionRecordId = executionRecordId,
+  invoiceStatus = nextStatus,
+  erpHoldActive = effectiveErpHold,
+  businessOutcomeAchieved = businessOutcomeAchieved,
+  outcomeSummary = outcomeSummary,
+  mutationCount = nextSeq
+})
+`;
+
 /**
  * Pluggable Redis-compatible DownstreamReplayStore (`get`/`set`/`eval`).
  */
@@ -431,26 +513,26 @@ export function createRedisDownstreamStore(options) {
   }
   const keyPrefix = options.keyPrefix ?? "axr:downstream:";
   const configuredErpHold = Boolean(options.erpHoldActive);
-  let initialized = false;
+  const dialect = options.dialect;
+  const initializedInvoices = new Set();
 
   async function ensureLedger(invoiceId = "4821") {
-    if (initialized) {
+    if (initializedInvoices.has(invoiceId)) {
       return;
     }
     const ledgerKey = `${keyPrefix}ledger:${invoiceId}`;
-    const existing = await client.get(ledgerKey);
-    if (!existing) {
-      await client.set(
-        ledgerKey,
-        JSON.stringify({
-          invoiceId,
-          status: configuredErpHold ? "erp_hold" : "pending_exception",
-          erpHoldActive: configuredErpHold,
-          mutations: [],
-        })
-      );
-    }
-    initialized = true;
+    await setRedisKeyIfAbsent(
+      client,
+      ledgerKey,
+      JSON.stringify({
+        invoiceId,
+        status: configuredErpHold ? "erp_hold" : "pending_exception",
+        erpHoldActive: configuredErpHold,
+        mutations: [],
+      }),
+      dialect
+    );
+    initializedInvoices.add(invoiceId);
   }
 
   return {
@@ -463,18 +545,74 @@ export function createRedisDownstreamStore(options) {
 
     async consumeDecisionAndMutate(params) {
       const invoiceId = params.invoiceId ?? "4821";
-      await ensureLedger(invoiceId);
       const decisionKey = `${keyPrefix}decision:${params.decisionId}`;
       const ledgerKey = `${keyPrefix}ledger:${invoiceId}`;
+      const decisionMetaJson = JSON.stringify({
+        correlationId: params.correlationId,
+        experienceId: params.experienceId,
+        consumedAt: params.executedAt,
+      });
+      const parsedMs = Date.parse(params.executedAt);
+      const executedAtMsStr = String(Number.isFinite(parsedMs) ? parsedMs : 0);
 
-      const nxRes = await client.set(
+      if (typeof client.eval === "function") {
+        let rawResult;
+        try {
+          rawResult = await evalRedisScript(
+            client,
+            CONSUME_AND_MUTATE_LUA,
+            [decisionKey, ledgerKey],
+            [
+              decisionMetaJson,
+              params.requestedAction,
+              configuredErpHold ? "1" : "0",
+              executedAtMsStr,
+              params.decisionId,
+              params.correlationId,
+              params.actorId,
+              params.executedAt,
+              invoiceId,
+            ],
+            dialect
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes("REPLAY_DETECTED:")) {
+            throw new ReplayDetectedError(params.decisionId);
+          }
+          throw err;
+        }
+        if (
+          rawResult &&
+          typeof rawResult === "object" &&
+          typeof rawResult.err === "string" &&
+          rawResult.err.includes("REPLAY_DETECTED:")
+        ) {
+          throw new ReplayDetectedError(params.decisionId);
+        }
+        initializedInvoices.add(invoiceId);
+        const parsed =
+          typeof rawResult === "string"
+            ? parseContractJson(rawResult)
+            : rawResult && typeof rawResult === "object"
+              ? rawResult
+              : parseContractJson(String(rawResult));
+        return {
+          executionRecordId: String(parsed.executionRecordId),
+          invoiceStatus: String(parsed.invoiceStatus),
+          erpHoldActive: Boolean(parsed.erpHoldActive),
+          businessOutcomeAchieved: Boolean(parsed.businessOutcomeAchieved),
+          outcomeSummary: String(parsed.outcomeSummary),
+          mutationCount: Number(parsed.mutationCount),
+        };
+      }
+
+      await ensureLedger(invoiceId);
+      const nxRes = await setRedisKeyIfAbsent(
+        client,
         decisionKey,
-        JSON.stringify({
-          correlationId: params.correlationId,
-          experienceId: params.experienceId,
-          consumedAt: params.executedAt,
-        }),
-        "NX"
+        decisionMetaJson,
+        dialect
       );
       if (nxRes === null || nxRes === false || nxRes === 0) {
         throw new ReplayDetectedError(params.decisionId);
@@ -492,9 +630,7 @@ export function createRedisDownstreamStore(options) {
       const effectiveErpHold =
         configuredErpHold || Boolean(state.erpHoldActive);
       const nextSeq = state.mutations.length + 1;
-      const executionRecordId = `exec-rec-${nextSeq}-${Date.parse(
-        params.executedAt
-      )}`;
+      const executionRecordId = `exec-rec-${nextSeq}-${executedAtMsStr}`;
       const { nextStatus, businessOutcomeAchieved, outcomeSummary } =
         computeNextInvoiceOutcome(
           state.status,
@@ -525,9 +661,46 @@ export function createRedisDownstreamStore(options) {
     },
 
     async close() {
-      if (typeof client.quit === "function") {
+      if (typeof client.quit === "function" && client.isOpen !== false) {
         await client.quit();
       }
     },
   };
+}
+
+export async function resolveDownstreamStoreFromEnv(options = {}) {
+  const env = options.env ?? process.env;
+  const selection = resolveBackendSelection({
+    env,
+    backend: options.backend,
+    pgUrl: options.pgUrl,
+    redisUrl: options.redisUrl,
+  });
+  const erpHoldActive =
+    options.erpHoldActive ?? env.DOWNSTREAM_ERP_HOLD === "1";
+
+  if (selection.backend === "pg" && selection.pgUrl) {
+    const pool = await loadOptionalPgPool(selection.pgUrl, {
+      importer: options.importer,
+    });
+    return createPgDownstreamStore({
+      pool,
+      erpHoldActive,
+    });
+  }
+  if (selection.backend === "redis" && selection.redisUrl) {
+    const client = await loadOptionalRedisClient(selection.redisUrl, {
+      importer: options.importer,
+    });
+    return createRedisDownstreamStore({
+      client,
+      keyPrefix: options.keyPrefix,
+      dialect: options.dialect,
+      erpHoldActive,
+    });
+  }
+  return createSqliteDownstreamStore({
+    dbPath: options.dbPath ?? ":memory:",
+    erpHoldActive,
+  });
 }

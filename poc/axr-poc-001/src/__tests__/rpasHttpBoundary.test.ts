@@ -14,16 +14,22 @@ import {
   startStaticJwksServer,
 } from "../../server/httpUtils.mjs";
 import {
+  OptionalDriverNotAvailableError,
   createPgCheckpointStore,
   createRedisCheckpointStore,
   createTempCheckpointFile,
   createTempSqlitePath,
+  loadOptionalPgPool,
+  loadOptionalRedisClient,
+  resolveCheckpointStoreFromEnv,
   type PgPoolLike,
   type RedisClientLike,
 } from "../../server/durableCheckpointStore.mjs";
 import {
+  ReplayDetectedError,
   createPgDownstreamStore,
   createRedisDownstreamStore,
+  resolveDownstreamStoreFromEnv,
 } from "../../server/downstreamStore.mjs";
 import {
   startDownstreamServer,
@@ -36,6 +42,7 @@ import {
 } from "../../server/rpasServer.mjs";
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
 import { getValidatedManifests } from "../catalog/providerManifests";
+import { ContractValidationError } from "../contracts/jsonGuard.mjs";
 import { verifyOutcomeEvidenceDigest } from "../contracts/validators";
 import {
   resumeFromContinuityHandoff,
@@ -2422,5 +2429,588 @@ describe("AXR-POC-001 v0.5 Step 3: OIDC Discovery (/.well-known/openid-configura
       await discoveryRpas.close();
       await idpServer.close();
     }
+  });
+});
+
+function createLuaCapableRedisClient(dialect: "ioredis" | "node-redis") {
+  const kv = new Map<string, string>();
+  const sets = new Map<string, Set<string>>();
+  const evalStats = { checkpointCalls: 0, downstreamCalls: 0 };
+  const isNodeRedis = dialect === "node-redis";
+
+  function execLuaSync(script: string, keys: string[], args: string[]) {
+    if (script.includes("STALE_SEQUENCE:")) {
+      evalStats.checkpointCalls += 1;
+      const [key, indexKey] = keys;
+      const [seqStr, serialized, durableRef] = args;
+      const raw = kv.get(key);
+      if (raw) {
+        const existing = JSON.parse(raw) as {
+          handoff?: { checkpointSequence?: number };
+        };
+        if (
+          existing.handoff &&
+          Number(existing.handoff.checkpointSequence) >= Number(seqStr)
+        ) {
+          throw new Error(
+            `STALE_SEQUENCE:${existing.handoff.checkpointSequence}`
+          );
+        }
+      }
+      kv.set(key, serialized);
+      let s = sets.get(indexKey);
+      if (!s) {
+        s = new Set();
+        sets.set(indexKey, s);
+      }
+      s.add(durableRef);
+      return "OK";
+    }
+
+    if (script.includes("REPLAY_DETECTED:")) {
+      evalStats.downstreamCalls += 1;
+      expect(script).toContain('redis.call("SET", KEYS[1], ARGV[1], "NX")');
+      expect(script).toContain('redis.call("SET", KEYS[2], cjson.encode(state))');
+      const [decisionKey, ledgerKey] = keys;
+      const [
+        decisionMetaJson,
+        requestedAction,
+        erpHoldFlag,
+        executedAtMsStr,
+        decisionId,
+        correlationId,
+        actorId,
+        executedAt,
+        invoiceId,
+      ] = args;
+      if (kv.has(decisionKey)) {
+        throw new Error(`REPLAY_DETECTED:${decisionId}`);
+      }
+      kv.set(decisionKey, decisionMetaJson);
+
+      const configuredErpHold = erpHoldFlag === "1";
+      const rawLedger = kv.get(ledgerKey);
+      const state = rawLedger
+        ? (JSON.parse(rawLedger) as {
+            invoiceId: string;
+            status: string;
+            erpHoldActive: boolean;
+            mutations: Array<Record<string, unknown>>;
+          })
+        : {
+            invoiceId,
+            status: configuredErpHold ? "erp_hold" : "pending_exception",
+            erpHoldActive: configuredErpHold,
+            mutations: [],
+          };
+
+      const effectiveErpHold =
+        configuredErpHold || Boolean(state.erpHoldActive);
+      const nextSeq = state.mutations.length + 1;
+      const executionRecordId = `exec-rec-${nextSeq}-${executedAtMsStr}`;
+
+      let nextStatus = state.status;
+      let businessOutcomeAchieved = true;
+      let outcomeSummary = `Downstream execution '${requestedAction}' committed.`;
+      if (requestedAction === "approve_invoice_variance") {
+        if (effectiveErpHold) {
+          nextStatus = "erp_hold";
+          businessOutcomeAchieved = false;
+          outcomeSummary =
+            "Approval request committed, but downstream ERP hold kept invoice 4821 in 'erp_hold'.";
+        } else {
+          nextStatus = "approved";
+          outcomeSummary =
+            "Invoice 4821 approved and settled in downstream ledger.";
+        }
+      }
+
+      state.status = nextStatus;
+      state.erpHoldActive = effectiveErpHold;
+      state.mutations.push({
+        executionRecordId,
+        decisionId,
+        correlationId,
+        requestedAction,
+        actorId,
+        executedAt,
+      });
+      kv.set(ledgerKey, JSON.stringify(state));
+
+      return JSON.stringify({
+        executionRecordId,
+        invoiceStatus: nextStatus,
+        erpHoldActive: effectiveErpHold,
+        businessOutcomeAchieved,
+        outcomeSummary,
+        mutationCount: nextSeq,
+      });
+    }
+
+    throw new Error(`Unexpected Lua script passed to mock Redis: ${script}`);
+  }
+
+  const client: RedisClientLike = {
+    ...(isNodeRedis ? { isOpen: true } : {}),
+    async get(key) {
+      await Promise.resolve();
+      return kv.get(key) ?? null;
+    },
+    async set(key, value, ...args) {
+      await Promise.resolve();
+      let useNx = false;
+      if (isNodeRedis) {
+        if (args.includes("NX")) {
+          throw new Error(
+            "node-redis client must not receive positional 'NX' string"
+          );
+        }
+        const opts = args[0] as { NX?: boolean } | undefined;
+        useNx = Boolean(opts?.NX);
+      } else {
+        if (args.some((a) => a && typeof a === "object")) {
+          throw new Error(
+            "ioredis client must not receive node-redis options object"
+          );
+        }
+        useNx = args.includes("NX");
+      }
+      if (useNx && kv.has(key)) {
+        return null;
+      }
+      kv.set(key, value);
+      return "OK";
+    },
+    async eval(script: string, numKeysOrOpts: unknown, ...rest: string[]) {
+      if (isNodeRedis) {
+        if (typeof numKeysOrOpts !== "object" || numKeysOrOpts === null) {
+          throw new Error("node-redis eval must receive { keys, arguments }");
+        }
+        const opts = numKeysOrOpts as { keys: string[]; arguments: string[] };
+        return execLuaSync(script, opts.keys, opts.arguments);
+      }
+      if (typeof numKeysOrOpts !== "number") {
+        throw new Error("ioredis eval must receive numeric numKeys");
+      }
+      const keys = rest.slice(0, numKeysOrOpts);
+      const args = rest.slice(numKeysOrOpts);
+      return execLuaSync(script, keys, args);
+    },
+    ...(isNodeRedis
+      ? {
+          async sAdd(key: string, member: string) {
+            let s = sets.get(key);
+            if (!s) {
+              s = new Set();
+              sets.set(key, s);
+            }
+            s.add(member);
+            return 1;
+          },
+          async sMembers(key: string) {
+            return Array.from(sets.get(key) ?? []);
+          },
+        }
+      : {
+          async sadd(key: string, member: string) {
+            let s = sets.get(key);
+            if (!s) {
+              s = new Set();
+              sets.set(key, s);
+            }
+            s.add(member);
+            return 1;
+          },
+          async smembers(key: string) {
+            return Array.from(sets.get(key) ?? []);
+          },
+        }),
+    async quit() {
+      if (isNodeRedis) {
+        (client as { isOpen: boolean }).isOpen = false;
+      }
+    },
+  };
+
+  return { client, evalStats };
+}
+
+describe("AXR-POC-001 v0.6 Step 1: Atomic Redis Lua Guard & Optional External Store Drivers", () => {
+  it("serializes concurrent distinct-decision mutations and blocks replays atomically across ioredis & node-redis Lua shapes", async () => {
+    for (const dialect of ["ioredis", "node-redis"] as const) {
+      const { client: cpRedis, evalStats: cpStats } =
+        createLuaCapableRedisClient(dialect);
+      const { client: dsRedis, evalStats: dsStats } =
+        createLuaCapableRedisClient(dialect);
+      const sharedKeyPair = generateDecisionKeyPair();
+      const token = issueSessionToken(
+        {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        DEV_SESSION_SECRET
+      );
+
+      const cpStoreA = createRedisCheckpointStore({ client: cpRedis });
+      const cpStoreB = createRedisCheckpointStore({ client: cpRedis });
+      const dsStoreA = createRedisDownstreamStore({ client: dsRedis });
+      const dsStoreB = createRedisDownstreamStore({ client: dsRedis });
+
+      const rpasA = await startRpasServer({
+        host: "127.0.0.1",
+        port: 0,
+        decisionKeyPair: sharedKeyPair,
+        checkpointStore: cpStoreA,
+      });
+      const rpasB = await startRpasServer({
+        host: "127.0.0.1",
+        port: 0,
+        decisionKeyPair: sharedKeyPair,
+        checkpointStore: cpStoreB,
+      });
+      const dsA = await startDownstreamServer({
+        host: "127.0.0.1",
+        port: 0,
+        publicJwks: [sharedKeyPair.publicJwk],
+        downstreamStore: dsStoreA,
+      });
+      const dsB = await startDownstreamServer({
+        host: "127.0.0.1",
+        port: 0,
+        publicJwks: [sharedKeyPair.publicJwk],
+        downstreamStore: dsStoreB,
+      });
+      const dsPrep = await startDownstreamServer({
+        host: "127.0.0.1",
+        port: 0,
+        publicJwks: [sharedKeyPair.publicJwk],
+      });
+
+      try {
+        const prepClient = new RpasBoundaryClient(
+          new HttpRpasTransport(rpasA.url, { downstreamUrl: dsPrep.url }),
+          { sessionToken: token }
+        );
+        const baselineRun = await executeScenario("radix-to-fluent-allow", {
+          rpasClient: prepClient,
+        });
+        const baseExperience = {
+          ...baselineRun.activeSnapshot.experience,
+          authorizationDecisionRef: null,
+        };
+        const fluentManifest = getValidatedManifests()["fluent-ui"];
+
+        const rpasClientA = new RpasBoundaryClient(
+          new HttpRpasTransport(rpasA.url),
+          { sessionToken: token }
+        );
+        const rpasClientB = new RpasBoundaryClient(
+          new HttpRpasTransport(rpasB.url),
+          { sessionToken: token }
+        );
+
+        const signedDecisions = await Promise.all(
+          [0, 1, 2, 3, 4].map((idx) =>
+            (idx % 2 === 0 ? rpasClientA : rpasClientB).evaluateGovernance({
+              experience: baseExperience,
+              manifest: fluentManifest,
+              requestedCapabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+              requestedAction: "approve_invoice_variance",
+              resourceScope: "urn:fui:finance:invoice:4821",
+              subject: {
+                subjectId: "user:finance-reviewer-104",
+                subjectType: "human",
+                assuranceLevel: "high",
+              },
+              evaluatedStage: "governance_evaluation",
+              policyFixture: { mode: "allow" },
+              nowIso: "2026-12-20T18:02:00Z",
+            })
+          )
+        );
+        expect(
+          new Set(signedDecisions.map((d) => d.decision.decisionId)).size
+        ).toBe(5);
+
+        // Fire 4 concurrent distinct-decision executions across dsA & dsB simultaneously.
+        const concurrentExecutions = await Promise.all(
+          signedDecisions.slice(0, 4).map((signed, idx) =>
+            fetch(`${idx % 2 === 0 ? dsA.url : dsB.url}/v1/downstream/execute`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                decision: signed.decision,
+                decisionToken: signed.decisionToken,
+                experience: baseExperience,
+                capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+                requestedAction: "approve_invoice_variance",
+                nowIso: "2026-12-20T18:02:00Z",
+              }),
+            })
+          )
+        );
+        expect(concurrentExecutions.map((r) => r.status)).toEqual([
+          200, 200, 200, 200,
+        ]);
+
+        const ledgerState = (await (
+          await fetch(`${dsA.url}/v1/invoices/4821`)
+        ).json()) as {
+          status: string;
+          mutations: Array<{
+            executionRecordId: string;
+            decisionId: string;
+          }>;
+        };
+        expect(ledgerState.status).toBe("approved");
+        expect(ledgerState.mutations).toHaveLength(4);
+        expect(
+          ledgerState.mutations.map((m, i) =>
+            m.executionRecordId.startsWith(`exec-rec-${i + 1}-`)
+          )
+        ).toEqual([true, true, true, true]);
+        expect(new Set(ledgerState.mutations.map((m) => m.decisionId)).size).toBe(
+          4
+        );
+
+        // Concurrent replay race of signedDecisions[4] across dsA & dsB -> exactly [200, 403].
+        const duplicatePayload = JSON.stringify({
+          decision: signedDecisions[4].decision,
+          decisionToken: signedDecisions[4].decisionToken,
+          experience: baseExperience,
+          capabilityId: CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+          requestedAction: "approve_invoice_variance",
+          nowIso: "2026-12-20T18:02:00Z",
+        });
+        const replayRace = await Promise.all([
+          fetch(`${dsA.url}/v1/downstream/execute`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: duplicatePayload,
+          }),
+          fetch(`${dsB.url}/v1/downstream/execute`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: duplicatePayload,
+          }),
+        ]);
+        expect(replayRace.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+          200, 403,
+        ]);
+        expect(dsStats.downstreamCalls).toBe(6);
+
+        const afterReplayLedger = (await (
+          await fetch(`${dsB.url}/v1/invoices/4821`)
+        ).json()) as { mutations: unknown[] };
+        expect(afterReplayLedger.mutations).toHaveLength(5);
+
+        // Checkpoint Lua concurrency: save seq=2 via A, then race seq=3 across A & B.
+        const cpClientA = new HttpDurableCheckpointClient(rpasA.url, token);
+        const cpClientB = new HttpDurableCheckpointClient(rpasB.url, token);
+        await cpClientA.saveCheckpoint({
+          handoff: baselineRun.handoff!,
+          experience: baseExperience,
+        });
+        const seq3Race = await Promise.allSettled([
+          cpClientA.saveCheckpoint({
+            handoff: { ...baselineRun.handoff!, checkpointSequence: 3 },
+            experience: baseExperience,
+          }),
+          cpClientB.saveCheckpoint({
+            handoff: { ...baselineRun.handoff!, checkpointSequence: 3 },
+            experience: baseExperience,
+          }),
+        ]);
+        expect(seq3Race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        expect(seq3Race.filter((r) => r.status === "rejected")).toHaveLength(1);
+        expect(cpStats.checkpointCalls).toBe(3);
+      } finally {
+        await rpasA.close();
+        await rpasB.close();
+        await dsA.close();
+        await dsB.close();
+        await dsPrep.close();
+      }
+    }
+  });
+
+  it("loads optional Postgres/Redis drivers dynamically on demand and defaults cleanly to SQLite", async () => {
+    // 1. Default without AXR_PG_URL / AXR_REDIS_URL stays on SQLite.
+    const defaultCp = await resolveCheckpointStoreFromEnv({ env: {} });
+    const defaultDs = await resolveDownstreamStoreFromEnv({ env: {} });
+    expect(defaultCp.backend).toBe("sqlite");
+    expect(defaultDs.backend).toBe("sqlite");
+    await defaultCp.close?.();
+    await defaultDs.close?.();
+
+    // 2. Configuration & URL validation errors fail fast with clear diagnostics.
+    await expect(
+      resolveCheckpointStoreFromEnv({
+        env: { AXR_STORE_BACKEND: "pg" },
+      })
+    ).rejects.toThrow(/requires AXR_PG_URL/);
+    await expect(
+      resolveDownstreamStoreFromEnv({
+        env: { AXR_STORE_BACKEND: "redis" },
+      })
+    ).rejects.toThrow(/requires AXR_REDIS_URL/);
+    await expect(loadOptionalPgPool("mysql://127.0.0.1/db")).rejects.toThrow(
+      /Unsupported PostgreSQL URL protocol/
+    );
+    await expect(loadOptionalRedisClient("http://127.0.0.1:6379")).rejects.toThrow(
+      /Unsupported Redis URL protocol/
+    );
+
+    // 3. Missing optional drivers surface OptionalDriverNotAvailableError.
+    const missingImporter = async (specifier: string) => {
+      const err = new Error(`Cannot find package '${specifier}'`) as Error & {
+        code?: string;
+      };
+      err.code = "ERR_MODULE_NOT_FOUND";
+      throw err;
+    };
+    await expect(
+      loadOptionalPgPool("postgres://axr:axr@127.0.0.1:5432/axr_fui", {
+        importer: missingImporter,
+      })
+    ).rejects.toBeInstanceOf(OptionalDriverNotAvailableError);
+    await expect(
+      loadOptionalRedisClient("redis://127.0.0.1:6379", {
+        importer: missingImporter,
+      })
+    ).rejects.toBeInstanceOf(OptionalDriverNotAvailableError);
+
+    // 4. Mocked 'pg' Pool connects, validates 'SELECT 1', and closes cleanly via store.close().
+    let pgEnded = false;
+    let selectOneSeen = false;
+    const mockPgPool = createInMemoryPgPool();
+    const pgStore = await resolveDownstreamStoreFromEnv({
+      env: { AXR_PG_URL: "postgres://axr:axr@127.0.0.1:5432/axr_fui" },
+      importer: async (specifier) => {
+        expect(specifier).toBe("pg");
+        return {
+          Pool: class {
+            async query(sql: string, values?: unknown[]) {
+              if (sql === "SELECT 1") {
+                selectOneSeen = true;
+                return { rows: [{ "?column?": 1 }] };
+              }
+              return mockPgPool.query(sql, values);
+            }
+            async connect() {
+              return mockPgPool.connect!();
+            }
+            async end() {
+              pgEnded = true;
+            }
+          },
+        };
+      },
+    });
+    expect(selectOneSeen).toBe(true);
+    expect(pgStore.backend).toBe("postgres");
+    await pgStore.close?.();
+    expect(pgEnded).toBe(true);
+
+    // 5. Fallback from missing 'redis' to installed 'ioredis' succeeds cleanly.
+    const { client: ioredisMock } = createLuaCapableRedisClient("ioredis");
+    let ioredisQuit = false;
+    const fallbackCpStore = await resolveCheckpointStoreFromEnv({
+      env: { AXR_REDIS_URL: "redis://127.0.0.1:6379" },
+      importer: async (specifier) => {
+        if (specifier === "redis") {
+          const err = new Error("Cannot find package 'redis'") as Error & {
+            code?: string;
+          };
+          err.code = "ERR_MODULE_NOT_FOUND";
+          throw err;
+        }
+        expect(specifier).toBe("ioredis");
+        return {
+          default: class {
+            get = ioredisMock.get.bind(ioredisMock);
+            set = ioredisMock.set.bind(ioredisMock);
+            eval = ioredisMock.eval!.bind(ioredisMock);
+            sadd = ioredisMock.sadd!.bind(ioredisMock);
+            smembers = ioredisMock.smembers!.bind(ioredisMock);
+            async ping() {
+              return "PONG";
+            }
+            async quit() {
+              ioredisQuit = true;
+            }
+          },
+        };
+      },
+    });
+    expect(fallbackCpStore.backend).toBe("redis");
+    await fallbackCpStore.close?.();
+    expect(ioredisQuit).toBe(true);
+
+    // 6. Installed 'redis' (node-redis v4) connects, pings, executes Lua, and ignores duplicate close().
+    const { client: nodeRedisMock } = createLuaCapableRedisClient("node-redis");
+    let connected = false;
+    const nodeRedisStore = await resolveDownstreamStoreFromEnv({
+      env: { AXR_REDIS_URL: "redis://127.0.0.1:6379" },
+      importer: async (specifier) => {
+        expect(specifier).toBe("redis");
+        return {
+          createClient: () => {
+            const c = {
+              isOpen: false,
+              on() {
+                return c;
+              },
+              async connect() {
+                connected = true;
+                c.isOpen = true;
+              },
+              async ping() {
+                return "PONG";
+              },
+              get: nodeRedisMock.get,
+              set: nodeRedisMock.set,
+              eval: nodeRedisMock.eval,
+              async quit() {
+                c.isOpen = false;
+              },
+            };
+            return c;
+          },
+        };
+      },
+    });
+    expect(connected).toBe(true);
+    expect(nodeRedisStore.backend).toBe("redis");
+    const res = await nodeRedisStore.consumeDecisionAndMutate({
+      decisionId: "dec-driver-test-1",
+      experienceId: "exp-driver-test-1",
+      correlationId: "corr-driver-test-1",
+      invoiceId: "4821",
+      requestedAction: "approve_invoice_variance",
+      actorId: "user:finance-reviewer-104",
+      executedAt: "2026-12-21T02:00:00Z",
+    });
+    expect(res.invoiceStatus).toBe("approved");
+    expect(res.mutationCount).toBe(1);
+    await expect(
+      nodeRedisStore.consumeDecisionAndMutate({
+        decisionId: "dec-driver-test-1",
+        experienceId: "exp-driver-test-1",
+        correlationId: "corr-driver-test-2",
+        invoiceId: "4821",
+        requestedAction: "approve_invoice_variance",
+        actorId: "user:finance-reviewer-104",
+        executedAt: "2026-12-21T02:00:05Z",
+      })
+    ).rejects.toBeInstanceOf(ReplayDetectedError);
+    await nodeRedisStore.close?.();
+    await nodeRedisStore.close?.();
+
+    // Ensure ContractValidationError export works cleanly across boundary tests.
+    expect(new ContractValidationError("Test", ["ok"]).name).toBe(
+      "ContractValidationError"
+    );
   });
 });

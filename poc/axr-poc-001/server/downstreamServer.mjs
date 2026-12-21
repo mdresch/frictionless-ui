@@ -10,6 +10,7 @@ import {
 import {
   ReplayDetectedError,
   createSqliteDownstreamStore,
+  resolveDownstreamStoreFromEnv,
 } from "./downstreamStore.mjs";
 import {
   PayloadTooLargeError,
@@ -231,8 +232,18 @@ if (isEntrypoint) {
       path.dirname(__filename),
       "../.axr-runtime/downstream-ledger.sqlite"
     );
-  const handle = await startDownstreamServer({ host, port, jwksUrl, dbPath });
+  const downstreamStore = await resolveDownstreamStoreFromEnv({
+    env: process.env,
+    dbPath,
+  });
+  const handle = await startDownstreamServer({
+    host,
+    port,
+    jwksUrl,
+    downstreamStore,
+    dbPath,
+  });
   console.log(
-    `[Downstream] Mutating finance boundary listening at ${handle.url} (JWKS: ${jwksUrl}, ledgerDb: ${dbPath})`
+    `[Downstream] Mutating finance boundary listening at ${handle.url} (JWKS: ${jwksUrl}, ledgerBackend=${downstreamStore.backend ?? "sqlite"})`
   );
 }

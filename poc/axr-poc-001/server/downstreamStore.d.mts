@@ -1,4 +1,9 @@
-import type { PgPoolLike, RedisClientLike } from "./durableCheckpointStore.mjs";
+import type {
+  DynamicModuleImporter,
+  PgPoolLike,
+  RedisClientLike,
+  RedisDialect,
+} from "./durableCheckpointStore.mjs";
 
 export interface DownstreamMutationRecord {
   executionRecordId: string;
@@ -59,5 +64,18 @@ export declare function createPgDownstreamStore(options: {
 export declare function createRedisDownstreamStore(options: {
   client: RedisClientLike;
   keyPrefix?: string;
+  dialect?: RedisDialect;
   erpHoldActive?: boolean;
 }): AsyncDownstreamStore;
+
+export declare function resolveDownstreamStoreFromEnv(options?: {
+  env?: Record<string, string | undefined>;
+  backend?: string;
+  pgUrl?: string;
+  redisUrl?: string;
+  dbPath?: string;
+  erpHoldActive?: boolean;
+  keyPrefix?: string;
+  dialect?: RedisDialect;
+  importer?: DynamicModuleImporter;
+}): Promise<AsyncDownstreamStore>;

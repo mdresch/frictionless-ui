@@ -300,6 +300,52 @@ export function createPgCheckpointStore(options) {
   };
 }
 
+export class OptionalDriverNotAvailableError extends Error {
+  constructor(driver, message) {
+    super(message);
+    this.name = "OptionalDriverNotAvailableError";
+    this.driver = driver;
+    this.code = "OPTIONAL_DRIVER_UNAVAILABLE";
+  }
+}
+
+export function isNodeRedisClient(client, dialect) {
+  if (dialect === "node-redis") {
+    return true;
+  }
+  if (dialect === "ioredis") {
+    return false;
+  }
+  return Boolean(
+    typeof client?.isOpen === "boolean" ||
+      typeof client?.sendCommand === "function"
+  );
+}
+
+export async function setRedisKeyIfAbsent(client, key, value, dialect) {
+  if (isNodeRedisClient(client, dialect)) {
+    return await client.set(key, value, { NX: true });
+  }
+  return await client.set(key, value, "NX");
+}
+
+export async function evalRedisScript(client, script, keys, args, dialect) {
+  const stringKeys = keys.map(String);
+  const stringArgs = args.map(String);
+  if (isNodeRedisClient(client, dialect)) {
+    return await client.eval(script, {
+      keys: stringKeys,
+      arguments: stringArgs,
+    });
+  }
+  return await client.eval(
+    script,
+    stringKeys.length,
+    ...stringKeys,
+    ...stringArgs
+  );
+}
+
 /**
  * Pluggable Redis-compatible async CheckpointStore adapter (`get`/`set`/`keys`/`eval`).
  */
@@ -316,6 +362,7 @@ export function createRedisCheckpointStore(options) {
   }
   const keyPrefix = options.keyPrefix ?? "axr:checkpoint:";
   const indexKey = options.indexKey ?? `${keyPrefix}refs`;
+  const dialect = options.dialect;
 
   return {
     backend: "redis",
@@ -338,14 +385,16 @@ export function createRedisCheckpointStore(options) {
           return "OK"
         `;
         try {
-          await client.eval(
+          await evalRedisScript(
+            client,
             script,
-            2,
-            key,
-            indexKey,
-            String(entry.handoff.checkpointSequence),
-            serialized,
-            entry.durableStateRef
+            [key, indexKey],
+            [
+              String(entry.handoff.checkpointSequence),
+              serialized,
+              entry.durableStateRef,
+            ],
+            dialect
           );
           return entry;
         } catch (err) {
@@ -402,7 +451,7 @@ export function createRedisCheckpointStore(options) {
     },
 
     async close() {
-      if (typeof client.quit === "function") {
+      if (typeof client.quit === "function" && client.isOpen !== false) {
         await client.quit();
       }
     },
@@ -502,4 +551,226 @@ export function createTempSqlitePath(
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+function isModuleNotFoundError(err, packageName) {
+  const code = err && typeof err === "object" ? err.code : undefined;
+  if (
+    code === "ERR_MODULE_NOT_FOUND" ||
+    code === "MODULE_NOT_FOUND" ||
+    code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes(`Cannot find package '${packageName}'`) ||
+    msg.includes(`Cannot find module '${packageName}'`)
+  );
+}
+
+export async function loadOptionalPgPool(pgUrl, options = {}) {
+  if (typeof pgUrl !== "string" || pgUrl.trim().length === 0) {
+    throw new Error("loadOptionalPgPool requires a non-empty PostgreSQL URL");
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(pgUrl);
+  } catch {
+    throw new Error(`Invalid AXR_PG_URL: ${pgUrl}`);
+  }
+  if (parsedUrl.protocol !== "postgres:" && parsedUrl.protocol !== "postgresql:") {
+    throw new Error(
+      `Unsupported PostgreSQL URL protocol '${parsedUrl.protocol}' (expected postgres: or postgresql:)`
+    );
+  }
+
+  const importer = options.importer ?? ((specifier) => import(specifier));
+  let mod;
+  try {
+    const pkg = "pg";
+    mod = await importer(pkg);
+  } catch (err) {
+    throw new OptionalDriverNotAvailableError(
+      "pg",
+      `Optional PostgreSQL driver 'pg' is not installed for AXR_PG_URL (${err instanceof Error ? err.message : String(err)}). Install 'pg' outside the base lockfile or inject a PgPoolLike instance.`
+    );
+  }
+
+  const PoolCtor = mod?.Pool ?? mod?.default?.Pool;
+  if (typeof PoolCtor !== "function") {
+    throw new OptionalDriverNotAvailableError(
+      "pg",
+      "Optional package 'pg' did not export a Pool constructor"
+    );
+  }
+
+  const pool = new PoolCtor({ connectionString: pgUrl });
+  try {
+    await pool.query("SELECT 1");
+    return pool;
+  } catch (err) {
+    if (typeof pool.end === "function") {
+      await pool.end().catch(() => {});
+    }
+    throw err;
+  }
+}
+
+export async function loadOptionalRedisClient(redisUrl, options = {}) {
+  if (typeof redisUrl !== "string" || redisUrl.trim().length === 0) {
+    throw new Error("loadOptionalRedisClient requires a non-empty Redis URL");
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(redisUrl);
+  } catch {
+    throw new Error(`Invalid AXR_REDIS_URL: ${redisUrl}`);
+  }
+  if (parsedUrl.protocol !== "redis:" && parsedUrl.protocol !== "rediss:") {
+    throw new Error(
+      `Unsupported Redis URL protocol '${parsedUrl.protocol}' (expected redis: or rediss:)`
+    );
+  }
+
+  const importer = options.importer ?? ((specifier) => import(specifier));
+  const candidates = options.candidates ?? ["redis", "ioredis"];
+  const importErrors = [];
+
+  for (const candidate of candidates) {
+    let mod;
+    try {
+      mod = await importer(candidate);
+    } catch (err) {
+      if (isModuleNotFoundError(err, candidate)) {
+        importErrors.push(`${candidate}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      importErrors.push(`${candidate}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+
+    if (candidate === "redis") {
+      const createClient = mod?.createClient ?? mod?.default?.createClient;
+      if (typeof createClient !== "function") {
+        importErrors.push("redis: missing createClient export");
+        continue;
+      }
+      const client = createClient({ url: redisUrl });
+      client.on?.("error", () => {});
+      try {
+        if (typeof client.connect === "function" && client.isOpen !== true) {
+          await client.connect();
+        }
+        if (typeof client.ping === "function") {
+          await client.ping();
+        }
+        return client;
+      } catch (err) {
+        if (typeof client.quit === "function" && client.isOpen !== false) {
+          await client.quit().catch(() => {});
+        } else if (typeof client.disconnect === "function") {
+          await Promise.resolve(client.disconnect()).catch(() => {});
+        }
+        throw err;
+      }
+    }
+
+    if (candidate === "ioredis") {
+      const RedisCtor = mod?.default ?? mod?.Redis ?? mod;
+      if (typeof RedisCtor !== "function") {
+        importErrors.push("ioredis: missing Redis constructor export");
+        continue;
+      }
+      const client = new RedisCtor(redisUrl);
+      client.on?.("error", () => {});
+      try {
+        if (typeof client.ping === "function") {
+          await client.ping();
+        }
+        return client;
+      } catch (err) {
+        if (typeof client.quit === "function") {
+          await client.quit().catch(() => {});
+        } else if (typeof client.disconnect === "function") {
+          client.disconnect();
+        }
+        throw err;
+      }
+    }
+  }
+
+  throw new OptionalDriverNotAvailableError(
+    "redis",
+    `Optional Redis driver not available for AXR_REDIS_URL: tried ${candidates.join(", ")} (${importErrors.join("; ")}). Install 'redis' or 'ioredis' outside the base lockfile or inject a RedisClientLike instance.`
+  );
+}
+
+export function resolveBackendSelection(options = {}) {
+  const env = options.env ?? process.env;
+  const rawBackend = (options.backend ?? env.AXR_STORE_BACKEND ?? "")
+    .trim()
+    .toLowerCase();
+  const pgUrl = (options.pgUrl ?? env.AXR_PG_URL ?? "").trim() || null;
+  const redisUrl = (options.redisUrl ?? env.AXR_REDIS_URL ?? "").trim() || null;
+
+  if (rawBackend) {
+    if (
+      rawBackend !== "sqlite" &&
+      rawBackend !== "jsonl" &&
+      rawBackend !== "pg" &&
+      rawBackend !== "postgres" &&
+      rawBackend !== "redis"
+    ) {
+      throw new Error(
+        `Unsupported AXR_STORE_BACKEND '${rawBackend}' (expected sqlite, pg, or redis)`
+      );
+    }
+    if ((rawBackend === "pg" || rawBackend === "postgres") && !pgUrl) {
+      throw new Error(
+        `AXR_STORE_BACKEND=${rawBackend} requires AXR_PG_URL to be set`
+      );
+    }
+    if (rawBackend === "redis" && !redisUrl) {
+      throw new Error("AXR_STORE_BACKEND=redis requires AXR_REDIS_URL to be set");
+    }
+    const normalized = rawBackend === "postgres" ? "pg" : rawBackend;
+    return { backend: normalized, pgUrl, redisUrl };
+  }
+
+  if (pgUrl) {
+    return { backend: "pg", pgUrl, redisUrl };
+  }
+  if (redisUrl) {
+    return { backend: "redis", pgUrl, redisUrl };
+  }
+  return { backend: "sqlite", pgUrl: null, redisUrl: null };
+}
+
+export async function resolveCheckpointStoreFromEnv(options = {}) {
+  const selection = resolveBackendSelection(options);
+  if (selection.backend === "pg" && selection.pgUrl) {
+    const pool = await loadOptionalPgPool(selection.pgUrl, {
+      importer: options.importer,
+    });
+    return createPgCheckpointStore({
+      pool,
+      tableName: options.tableName,
+    });
+  }
+  if (selection.backend === "redis" && selection.redisUrl) {
+    const client = await loadOptionalRedisClient(selection.redisUrl, {
+      importer: options.importer,
+    });
+    return createRedisCheckpointStore({
+      client,
+      keyPrefix: options.keyPrefix,
+      indexKey: options.indexKey,
+      dialect: options.dialect,
+    });
+  }
+  return createDurableCheckpointStore({
+    dbPath: options.dbPath ?? null,
+    filePath: options.filePath ?? null,
+  });
 }

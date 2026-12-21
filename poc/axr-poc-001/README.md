@@ -37,7 +37,25 @@ npm run codegen           # Regenerate TypeScript interfaces from schemas/
 npm run codegen:check     # Verify generated types match schemas/
 npm run typecheck
 npm test
+npm run test:external     # Opt-in external Postgres / Redis harness (skips when unconfigured)
 npm run build
+```
+
+## Opt-In External Postgres & Redis Verification (`v0.6`)
+
+The base package remains dependency-free of external DB clients (`node:sqlite` WAL is the default). Both servers dynamically load optional peer drivers (`pg`, or `redis` / `ioredis`) on demand when `AXR_PG_URL` or `AXR_REDIS_URL` is configured (or when selected via `AXR_STORE_BACKEND`):
+
+```bash
+# 1. Start local Postgres 16 + Redis 7 via Docker Compose
+docker compose up -d
+
+# 2. Install optional drivers outside the tracked package-lock.json when testing externally
+npm install --no-save pg redis
+
+# 3. Verify live checkpoints, atomic Redis Lua ledger updates, concurrency, and replay rejection
+AXR_PG_URL="postgres://axr:axr@127.0.0.1:5432/axr_fui" \
+AXR_REDIS_URL="redis://127.0.0.1:6379" \
+npm run test:external -- --require
 ```
 
 > [!NOTE]

@@ -12,6 +12,7 @@
     "codegen:check": "node scripts/generate-types.mjs --check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:external": "node scripts/test-external-stores.mjs",
     "build": "vite build"
   },
   "dependencies": {
