@@ -30,11 +30,17 @@ const RAW_EXAMPLES = import.meta.glob("../../../../examples/**/*.json", {
 }) as Record<string, string>;
 
 describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
-  it("validates all three provider manifests against AXR-CONTRACT-001 v0.2", () => {
+  it("validates all eight provider manifests against AXR-CONTRACT-001 v0.2", () => {
     const manifests = getValidatedManifests();
+    expect(Object.keys(manifests)).toHaveLength(8);
     expect(manifests["radix-ui"].providerTier).toBe("unstyled_primitive");
+    expect(manifests["shadcn-ui"].providerTier).toBe("unstyled_primitive");
+    expect(manifests["react-aria"].providerTier).toBe("unstyled_primitive");
     expect(manifests.mui.providerTier).toBe("enterprise_system");
     expect(manifests["fluent-ui"].providerTier).toBe("enterprise_system");
+    expect(manifests.antd.providerTier).toBe("enterprise_system");
+    expect(manifests.mantine.providerTier).toBe("enterprise_system");
+    expect(manifests["chakra-ui"].providerTier).toBe("enterprise_system");
     for (const manifest of Object.values(manifests)) {
       expect(manifest.containsAuthority).toBe(false);
       expect(manifest.containsRuntimeState).toBe(false);
@@ -203,7 +209,7 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
       }
     }
 
-    expect(validCount).toBe(11);
+    expect(validCount).toBe(16);
     expect(invalidCount).toBe(10);
   });
 

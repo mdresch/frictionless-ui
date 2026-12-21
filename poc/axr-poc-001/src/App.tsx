@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { ChatCanvasWorkspace } from "./components/ChatCanvasWorkspace";
 import type { SupportedProviderId } from "./catalog/providerManifests";
 import { ProviderSurfaceRenderer } from "./adapters/ProviderSurfaceRenderer";
 import { createHttpStage1Classifier } from "./runtime/intentIntake";
@@ -72,7 +73,16 @@ async function fetchDevSessionToken(
   }
 }
 
-export const App: React.FC = () => {
+export interface AppProps {
+  initialWorkspace?: "studio" | "protocol-lab";
+}
+
+export const App: React.FC<AppProps> = ({
+  initialWorkspace = "protocol-lab",
+}) => {
+  const [workspaceMode, setWorkspaceMode] = useState<"studio" | "protocol-lab">(
+    initialWorkspace
+  );
   const [scenarioId, setScenarioId] =
     useState<ScenarioId>("radix-to-fluent-allow");
   const [boundaryMode, setBoundaryMode] = useState<BoundaryMode>("in-process");
@@ -96,6 +106,9 @@ export const App: React.FC = () => {
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
   useEffect(() => {
+    if (workspaceMode !== "protocol-lab") {
+      return;
+    }
     let cancelled = false;
     setActionBanner(null);
 
@@ -177,10 +190,141 @@ export const App: React.FC = () => {
     classifierEndpointUrl,
     oidcBearerToken,
     httpRetryNonce,
+    workspaceMode,
   ]);
 
   const activeSnapshot = result?.activeSnapshot;
   const handoff = result?.handoff;
+
+  if (workspaceMode === "studio") {
+    return (
+      <div
+        style={{
+          height: "100vh",
+          minHeight: 620,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          background: "#f4f4f5",
+          color: "#09090b",
+          fontFamily:
+            "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+        }}
+      >
+        <header
+          style={{
+            height: 48,
+            flexShrink: 0,
+            padding: "0 16px",
+            background: "#09090b",
+            color: "#fafafa",
+            borderBottom: "1px solid #27272a",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                background: "#fafafa",
+                color: "#09090b",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontWeight: 800,
+                fontSize: 12,
+                letterSpacing: "-0.03em",
+              }}
+            >
+              vF
+            </span>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: 14,
+                fontWeight: 600,
+                letterSpacing: "-0.01em",
+              }}
+            >
+              Frictionless Studio
+            </h1>
+            <span
+              style={{
+                fontSize: 11,
+                padding: "2px 8px",
+                borderRadius: 999,
+                background: "#18181b",
+                border: "1px solid #27272a",
+                color: "#a1a1aa",
+              }}
+            >
+              12-Block UI Studio · AXR + RPAS
+            </span>
+          </div>
+
+          <nav
+            aria-label="Workspace View Switcher"
+            style={{
+              display: "inline-flex",
+              borderRadius: 7,
+              border: "1px solid #27272a",
+              overflow: "hidden",
+              background: "#18181b",
+            }}
+          >
+            <button
+              type="button"
+              aria-pressed={true}
+              onClick={() => setWorkspaceMode("studio")}
+              style={{
+                padding: "5px 11px",
+                fontSize: 12,
+                fontWeight: 600,
+                border: "none",
+                cursor: "pointer",
+                background: "#fafafa",
+                color: "#09090b",
+              }}
+            >
+              Chat + Live UI Canvas
+            </button>
+            <button
+              type="button"
+              aria-pressed={false}
+              onClick={() => setWorkspaceMode("protocol-lab")}
+              style={{
+                padding: "5px 11px",
+                fontSize: 12,
+                fontWeight: 600,
+                border: "none",
+                cursor: "pointer",
+                background: "transparent",
+                color: "#a1a1aa",
+              }}
+            >
+              AXR Protocol Lab (Scenarios 1–8)
+            </button>
+          </nav>
+        </header>
+
+        <main
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <ChatCanvasWorkspace />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <main
@@ -193,16 +337,74 @@ export const App: React.FC = () => {
         color: "#0f172a",
       }}
     >
-      <header style={{ marginBottom: 20 }}>
-        <h1 style={{ margin: "0 0 8px", fontSize: 28 }}>
-          AXR-POC-001: Governed Runtime Composition
-        </h1>
-        <p style={{ margin: 0, color: "#475569" }}>
-          AXR composes surfaces across <strong>Radix</strong>,{" "}
-          <strong>MUI</strong>, and <strong>Fluent UI</strong> using shared
-          normalized capability IDs, while <strong>RPAS</strong> governs
-          exposure, authorization, and execution boundaries.
-        </p>
+      <header
+        style={{
+          marginBottom: 18,
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 12,
+          alignItems: "center",
+          justifyContent: "space-between",
+          borderBottom: "1px solid #e2e8f0",
+          paddingBottom: 14,
+        }}
+      >
+        <div>
+          <h1 style={{ margin: "0 0 6px", fontSize: 26 }}>
+            AXR-POC-001: Governed Runtime Composition
+          </h1>
+          <p style={{ margin: 0, color: "#475569", fontSize: 14 }}>
+            AXR composes surfaces across <strong>Radix</strong>,{" "}
+            <strong>MUI</strong>, and <strong>Fluent UI</strong> using shared
+            normalized capability IDs, while <strong>RPAS</strong> governs
+            exposure, authorization, and execution boundaries.
+          </p>
+        </div>
+
+        <nav
+          aria-label="Workspace View Switcher"
+          style={{
+            display: "inline-flex",
+            borderRadius: 8,
+            border: "1px solid #94a3b8",
+            overflow: "hidden",
+            background: "#ffffff",
+          }}
+        >
+          <button
+            type="button"
+            aria-pressed={false}
+            onClick={() => setWorkspaceMode("studio")}
+            style={{
+              padding: "7px 12px",
+              fontSize: 12,
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+              background: "#ffffff",
+              color: "#334155",
+            }}
+          >
+            Chat + Live UI Canvas
+          </button>
+          <button
+            type="button"
+            aria-pressed={true}
+            onClick={() => setWorkspaceMode("protocol-lab")}
+            style={{
+              padding: "7px 12px",
+              fontSize: 12,
+              fontWeight: 600,
+              border: "none",
+              borderLeft: "1px solid #94a3b8",
+              cursor: "pointer",
+              background: "#0f4c81",
+              color: "#ffffff",
+            }}
+          >
+            AXR Protocol Lab (Scenarios 1–8)
+          </button>
+        </nav>
       </header>
 
       <section

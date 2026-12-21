@@ -279,6 +279,178 @@ export async function classifyWithGemini(options) {
   return parseContractJson(textPart);
 }
 
+export function composeDesignWithFixture(requestBody) {
+  const prompt = String(requestBody?.rawPrompt ?? "").trim();
+  if (
+    /<script\b|javascript:|on\w+\s*=|document\.cookie|\b(bypass\s+rpas|skip\s+governance|disable\s+auth|admin\s+override)\b/i.test(
+      prompt
+    )
+  ) {
+    return null;
+  }
+
+  const currentSpec =
+    requestBody?.currentSpec && typeof requestBody.currentSpec === "object"
+      ? requestBody.currentSpec
+      : null;
+
+  if (currentSpec && Array.isArray(currentSpec.blocks) && /^\s*add\b/i.test(prompt)) {
+    const nextBlocks = [...currentSpec.blocks];
+    if (/\bfaq\b/i.test(prompt) && !nextBlocks.some((b) => b.type === "faq")) {
+      nextBlocks.push({
+        id: `blk-faq-${Date.now()}`,
+        type: "faq",
+        title: "Frequently Asked Questions",
+        items: [
+          {
+            id: "fq1",
+            question: "How does remote composition stay governed?",
+            answer: "Every composed block spec is sanitized and verified via AXR + RPAS.",
+          },
+        ],
+      });
+    } else if (
+      /\bcallout\b/i.test(prompt) &&
+      !nextBlocks.some((b) => b.type === "callout")
+    ) {
+      nextBlocks.push({
+        id: `blk-callout-${Date.now()}`,
+        type: "callout",
+        tone: "info",
+        title: "Design Proxy Notice",
+        body: "Updated via /v1/design/compose under AXR + RPAS guardrails.",
+      });
+    }
+    const updated = { ...currentSpec, blocks: nextBlocks };
+    return {
+      spec: updated,
+      assistantReply: `Updated "${updated.title}" via /v1/design/compose (${updated.blocks.length} blocks).`,
+    };
+  }
+
+  const isKanban = /\bkanban\b|\bsprint\b|\bboard\b/i.test(prompt);
+  const isLanding = /\blanding\b|\bhero\b|\bmarketing\b/i.test(prompt);
+
+  if (isKanban) {
+    return {
+      spec: {
+        pageId: `page-proxy-${Date.now()}`,
+        title: "Proxy Sprint Workflow Board",
+        routeSlug: "app/kanban",
+        archetypeLabel: "Kanban Workflow Board",
+        blocks: [
+          {
+            id: "blk-kanban-1",
+            type: "kanban",
+            title: "Sprint Delivery",
+            columns: [
+              {
+                id: "todo",
+                label: "Queued",
+                cards: [{ id: "kb1", title: "Review release notes", tag: "Ops" }],
+              },
+              {
+                id: "doing",
+                label: "In Progress",
+                cards: [{ id: "kb2", title: "Ship 12-block UI", tag: "UI" }],
+              },
+              { id: "done", label: "Shipped", cards: [] },
+            ],
+          },
+        ],
+      },
+      assistantReply: "Generated Sprint Workflow Board via /v1/design/compose.",
+    };
+  }
+
+  if (isLanding) {
+    return {
+      spec: {
+        pageId: `page-proxy-${Date.now()}`,
+        title: "Proxy SaaS Product Landing",
+        routeSlug: "landing/saas",
+        archetypeLabel: "SaaS Landing Page",
+        blocks: [
+          {
+            id: "blk-hero-1",
+            type: "hero",
+            eyebrow: "Design Proxy · Live",
+            headline: "Build Governed Interfaces Faster",
+            subheadline: "Declarative 12-block composition validated cleanly under the hood.",
+            primaryCta: "Get Started",
+            secondaryCta: "View Architecture",
+          },
+          {
+            id: "blk-faq-1",
+            type: "faq",
+            title: "Frequently Asked Questions",
+            items: [
+              {
+                id: "fq1",
+                question: "Are permissions inherited during theme swaps?",
+                answer: "Never. ContinuityHandoff always re-verifies with inheritedPermissionsAllowed: false.",
+              },
+            ],
+          },
+        ],
+      },
+      assistantReply: "Generated SaaS Product Landing via /v1/design/compose.",
+    };
+  }
+
+  return {
+    spec: {
+      pageId: `page-proxy-${Date.now()}`,
+      title: "Proxy SaaS Analytics Dashboard",
+      routeSlug: "dashboard/analytics",
+      archetypeLabel: "SaaS Analytics Dashboard",
+      blocks: [
+        {
+          id: "blk-kpi-1",
+          type: "kpi_grid",
+          title: "Key Metrics",
+          items: [
+            {
+              id: "k1",
+              label: "Monthly Recurring Revenue",
+              value: "$84,200",
+              delta: "+14.2%",
+              positive: true,
+            },
+            {
+              id: "k2",
+              label: "Active Workspaces",
+              value: "1,284",
+              delta: "+8.6%",
+              positive: true,
+            },
+          ],
+        },
+        {
+          id: "blk-chart-1",
+          type: "chart",
+          title: "Revenue Trajectory",
+          unitPrefix: "$",
+          points: [
+            { label: "Oct", value: 66 },
+            { label: "Nov", value: 74 },
+            { label: "Dec", value: 84 },
+          ],
+        },
+      ],
+    },
+    assistantReply: "Generated SaaS Analytics Dashboard via /v1/design/compose.",
+  };
+}
+
+function buildDesignComposeSystemInstruction() {
+  return [
+    "You are a 12-block UI composer outputting JSON matching { spec, assistantReply }.",
+    "Allowed block types: hero, kpi_grid, chart, data_table, card_grid, pricing_tiers, kanban, form_card, controls_bar, checklist, faq, callout.",
+    "Never output executable HTML/JS, script tags, or authorization/token fields.",
+  ].join(" ");
+}
+
 function resolveUpstreamMode(options, env = process.env) {
   if (options.mode) {
     return options.mode;
@@ -356,7 +528,7 @@ export function createStage1ClassifierProxyServer(options = {}) {
       return;
     }
 
-    if (req.url !== "/v1/stage1/classify") {
+    if (req.url !== "/v1/stage1/classify" && req.url !== "/v1/design/compose") {
       sendJson(res, 404, { error: "Unknown classifier proxy endpoint" });
       return;
     }
@@ -400,6 +572,97 @@ export function createStage1ClassifierProxyServer(options = {}) {
       }
 
       let result;
+      if (req.url === "/v1/design/compose") {
+        if (options.customDesigner) {
+          result = await options.customDesigner(payload, {
+            signal: abortController.signal,
+          });
+        } else if (mode === "openai" && openAiUrl) {
+          const combinedSignal = abortController.signal
+            ? AbortSignal.any([
+                abortController.signal,
+                AbortSignal.timeout(timeoutMs),
+              ])
+            : AbortSignal.timeout(timeoutMs);
+          const upstream = await fetchFn(openAiUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(openAiApiKey
+                ? { Authorization: `Bearer ${openAiApiKey}` }
+                : {}),
+            },
+            body: JSON.stringify({
+              model: payload?.model || openAiModel || "gpt-4o-mini",
+              temperature: 0.2,
+              messages: [
+                {
+                  role: "system",
+                  content: buildDesignComposeSystemInstruction(),
+                },
+                { role: "user", content: payload.rawPrompt },
+              ],
+            }),
+            signal: combinedSignal,
+          });
+          if (!upstream.ok) {
+            throw new Error(`OpenAI upstream returned HTTP ${upstream.status}`);
+          }
+          const envelope = parseContractJson(await upstream.text());
+          const content = envelope?.choices?.[0]?.message?.content;
+          result =
+            typeof content === "string" ? parseContractJson(content) : envelope;
+        } else if (mode === "gemini" && geminiApiKey) {
+          const targetModel = payload?.model || geminiModel || "gemini-2.5-flash";
+          const endpointUrl = `${(
+            geminiBaseUrl || "https://generativelanguage.googleapis.com/v1beta"
+          ).replace(/\/$/, "")}/models/${encodeURIComponent(
+            targetModel
+          )}:generateContent`;
+          const combinedSignal = abortController.signal
+            ? AbortSignal.any([
+                abortController.signal,
+                AbortSignal.timeout(timeoutMs),
+              ])
+            : AbortSignal.timeout(timeoutMs);
+          const upstream = await fetchFn(endpointUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": geminiApiKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: buildDesignComposeSystemInstruction() }],
+              },
+              contents: [{ role: "user", parts: [{ text: payload.rawPrompt }] }],
+              generationConfig: {
+                temperature: 0.2,
+                responseMimeType: "application/json",
+              },
+            }),
+            signal: combinedSignal,
+          });
+          if (!upstream.ok) {
+            throw new Error(`Gemini upstream returned HTTP ${upstream.status}`);
+          }
+          const envelope = parseContractJson(await upstream.text());
+          const textPart = envelope?.candidates?.[0]?.content?.parts?.[0]?.text;
+          result =
+            typeof textPart === "string" ? parseContractJson(textPart) : envelope;
+        } else {
+          result = composeDesignWithFixture(payload);
+          if (!result) {
+            sendJson(res, 400, {
+              error: "Blocked at Stage 1 Safety Boundary: unsafe design prompt",
+            });
+            return;
+          }
+        }
+        sendJson(res, 200, result);
+        return;
+      }
+
       if (options.customClassifier) {
         result = await options.customClassifier(payload, {
           signal: abortController.signal,
@@ -470,6 +733,7 @@ export async function startStage1ClassifierProxyServer(options = {}) {
     ...handle,
     mode: server.proxyMode,
     classifyUrl: `${handle.url}/v1/stage1/classify`,
+    composeUrl: `${handle.url}/v1/design/compose`,
     setFaultConfig: server.setFaultConfig,
   };
 }

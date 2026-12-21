@@ -6,6 +6,7 @@ export interface Stage1ProxyHandle {
   port: number;
   mode: "openai" | "gemini" | "fixture";
   classifyUrl: string;
+  composeUrl: string;
   setFaultConfig(cfg?: {
     delayMs?: number;
     forceStatus?: number | null;
@@ -13,6 +14,10 @@ export interface Stage1ProxyHandle {
   }): void;
   close(): Promise<void>;
 }
+
+export declare function composeDesignWithFixture(
+  requestBody: Record<string, unknown>
+): Record<string, unknown> | null;
 
 export declare function classifyWithFixture(
   requestBody: Record<string, unknown>
@@ -57,6 +62,10 @@ export declare function createStage1ClassifierProxyServer(options?: {
     payload: Record<string, unknown>,
     ctx: { signal: AbortSignal }
   ) => Promise<unknown>;
+  customDesigner?: (
+    payload: Record<string, unknown>,
+    ctx: { signal: AbortSignal }
+  ) => Promise<unknown>;
 }): unknown;
 
 export declare function startStage1ClassifierProxyServer(options?: {
@@ -77,6 +86,10 @@ export declare function startStage1ClassifierProxyServer(options?: {
   maxBodyBytes?: number;
   fetchFn?: typeof fetch;
   customClassifier?: (
+    payload: Record<string, unknown>,
+    ctx: { signal: AbortSignal }
+  ) => Promise<unknown>;
+  customDesigner?: (
     payload: Record<string, unknown>,
     ctx: { signal: AbortSignal }
   ) => Promise<unknown>;

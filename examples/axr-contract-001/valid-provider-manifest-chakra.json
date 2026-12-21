@@ -1,0 +1,103 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ProviderManifest",
+  "manifestId": "pm-chakra-product-0.2",
+  "providerId": "chakra-ui",
+  "providerName": "Chakra UI Product Design Provider",
+  "providerTier": "enterprise_system",
+  "providerVersion": "2.10.6",
+  "capabilities": [
+    {
+      "capabilityId": "cap.intent.input.dialog",
+      "slotKind": "input",
+      "componentName": "ChakraProductWorkspace",
+      "supportsNonSensitiveFallback": false,
+      "capabilityIdentity": {
+        "providerId": "chakra-ui",
+        "componentId": "chakra.ui.workspace",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["text_input", "slider", "table", "accordion"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale", "surfaceDensity"],
+        "dataClassification": "internal",
+        "permittedInformationExposure": "summary_only"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": ["invoice:draft"],
+        "actionScope": "urn:fui:finance:invoice:draft",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "touch", "assistive_tech"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "ChakraAccessibleFallbackAlert"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["capture_draft_intent"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "retry_safe_state"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": true,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    },
+    {
+      "capabilityId": "cap.fallback.accessible",
+      "slotKind": "fallback",
+      "componentName": "ChakraAccessibleFallbackAlert",
+      "supportsNonSensitiveFallback": true,
+      "capabilityIdentity": {
+        "providerId": "chakra-ui",
+        "componentId": "chakra.alert.fallback",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["status_notice", "reauth_trigger"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale"],
+        "dataClassification": "public",
+        "permittedInformationExposure": "none"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": [],
+        "actionScope": "urn:fui:public:fallback",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AAA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "touch", "assistive_tech"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "ChakraAccessibleFallbackAlert"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["render_fallback"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "fail_closed_fallback"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": false,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    }
+  ],
+  "supportedFallbackSlot": "cap.fallback.accessible",
+  "containsRuntimeState": false,
+  "containsAuthority": false
+}

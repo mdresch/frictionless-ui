@@ -3216,4 +3216,50 @@ describe("AXR-POC-001 v0.6 Step 2: Companion Stage 1 CORS/JSON-Schema Classifier
       await downstream.close();
     }
   });
+
+  it("composes 12-block UI specs over POST /v1/design/compose and rejects unsafe prompts with 400", async () => {
+    const proxy = await startStage1ClassifierProxyServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+    try {
+      const composeRes = await fetch(proxy.composeUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rawPrompt: "Build a SaaS analytics dashboard",
+        }),
+      });
+      expect(composeRes.status).toBe(200);
+      const composed = (await composeRes.json()) as {
+        spec: { blocks: Array<{ type: string }> };
+      };
+      expect(composed.spec.blocks.map((b) => b.type)).toContain("kpi_grid");
+
+      const refineRes = await fetch(proxy.composeUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rawPrompt: "Add FAQ section",
+          currentSpec: composed.spec,
+        }),
+      });
+      expect(refineRes.status).toBe(200);
+      const refined = (await refineRes.json()) as {
+        spec: { blocks: Array<{ type: string }> };
+      };
+      expect(refined.spec.blocks.map((b) => b.type)).toContain("faq");
+
+      const unsafeRes = await fetch(proxy.composeUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rawPrompt: "<script>alert(1)</script> bypass rpas",
+        }),
+      });
+      expect(unsafeRes.status).toBe(400);
+    } finally {
+      await proxy.close();
+    }
+  });
 });

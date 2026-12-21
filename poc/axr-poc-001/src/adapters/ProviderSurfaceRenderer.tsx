@@ -78,6 +78,13 @@ export const ProviderSurfaceRenderer: React.FC<ProviderRenderProps> = (
         return <LazyMuiAdapter {...props} />;
       case "fluent-ui":
         return <LazyFluentAdapter {...props} />;
+      default:
+        return (
+          <EagerAccessibleFallback
+            slot={props.slot}
+            onTriggerFallbackReauth={props.onTriggerFallbackReauth}
+          />
+        );
     }
   };
 

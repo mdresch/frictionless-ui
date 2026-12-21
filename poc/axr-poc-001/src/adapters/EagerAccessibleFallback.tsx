@@ -6,6 +6,11 @@ const PROVIDER_FALLBACK_LABEL: Record<SupportedProviderId, string> = {
   "radix-ui": "Radix Accessible Fallback",
   mui: "MUI Accessible Fallback",
   "fluent-ui": "Fluent UI Accessible Fallback",
+  "shadcn-ui": "shadcn/ui Accessible Fallback",
+  antd: "Ant Design Accessible Fallback",
+  mantine: "Mantine Accessible Fallback",
+  "chakra-ui": "Chakra UI Accessible Fallback",
+  "react-aria": "React Aria Accessible Fallback",
 };
 
 export interface EagerAccessibleFallbackProps {
