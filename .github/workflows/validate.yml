@@ -45,6 +45,7 @@ jobs:
           node --check poc/axr-poc-001/server/httpUtils.mjs
           node --check poc/axr-poc-001/server/rpasServer.mjs
           node --check poc/axr-poc-001/server/downstreamServer.mjs
+          node --check poc/axr-poc-001/server/stage1ClassifierProxy.mjs
           npm --prefix poc/axr-poc-001 run codegen:check
           npm --prefix poc/axr-poc-001 run typecheck
           npm --prefix poc/axr-poc-001 test

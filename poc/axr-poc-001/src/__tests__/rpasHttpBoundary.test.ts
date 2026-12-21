@@ -40,6 +40,12 @@ import {
   startRpasServer,
   type RpasServerHandle,
 } from "../../server/rpasServer.mjs";
+import {
+  STAGE1_CLASSIFIER_JSON_SCHEMA,
+  classifyWithGemini,
+  classifyWithOpenAiCompatible,
+  startStage1ClassifierProxyServer,
+} from "../../server/stage1ClassifierProxy.mjs";
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
 import { getValidatedManifests } from "../catalog/providerManifests";
 import { ContractValidationError } from "../contracts/jsonGuard.mjs";
@@ -3012,5 +3018,202 @@ describe("AXR-POC-001 v0.6 Step 1: Atomic Redis Lua Guard & Optional External St
     expect(new ContractValidationError("Test", ["ok"]).name).toBe(
       "ContractValidationError"
     );
+  });
+});
+
+describe("AXR-POC-001 v0.6 Step 2: Companion Stage 1 CORS/JSON-Schema Classifier Proxy", () => {
+  it("serves CORS/JSON-schema proxy responses, enforces OpenAI/Gemini schemas, and fails closed on AbortController timeouts", async () => {
+    const proxy = await startStage1ClassifierProxyServer({
+      host: "127.0.0.1",
+      port: 0,
+    });
+    const rpas = await startRpasServer({ host: "127.0.0.1", port: 0 });
+    const downstream = await startDownstreamServer({
+      host: "127.0.0.1",
+      port: 0,
+      jwksUrl: `${rpas.url}/.well-known/jwks.json`,
+    });
+    const token = issueSessionToken(
+      {
+        subjectId: "user:finance-reviewer-104",
+        subjectType: "human",
+        assuranceLevel: "high",
+      },
+      DEV_SESSION_SECRET
+    );
+    const rpasClient = new RpasBoundaryClient(
+      new HttpRpasTransport(rpas.url, { downstreamUrl: downstream.url }),
+      { sessionToken: token }
+    );
+    const classifier = createHttpStage1Classifier({
+      endpointUrl: proxy.classifyUrl,
+    });
+
+    try {
+      // 1. Preflight + healthz check
+      const healthRes = await fetch(`${proxy.url}/healthz`);
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({
+        status: "ok",
+        service: "stage1-classifier-proxy",
+        mode: "fixture",
+      });
+
+      const preflight = await fetch(proxy.classifyUrl, { method: "OPTIONS" });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("access-control-allow-origin")).toBe("*");
+
+      // 2. End-to-end Stage 1 proxy -> RPAS -> Downstream invoice settlement
+      const okRun = await executeScenario("probabilistic-prompt-intake", {
+        rawPrompt: "Approve vendor invoice #4821 variance",
+        rpasClient,
+        stage1Classifier: classifier,
+      });
+      expect(okRun.activeSnapshot.stage1Classifier?.classifierFailed).toBe(
+        false
+      );
+      expect(okRun.activeSnapshot.decision.verdict).toBe("allow");
+      expect(okRun.activeSnapshot.downstreamResult?.invoiceStatus).toBe(
+        "approved"
+      );
+
+      // 3. AbortController timeout via slow proxy fault injection fails closed
+      proxy.setFaultConfig({ delayMs: 250 });
+      const timeoutRun = await runAxrPipelineFromPrompt({
+        rawPrompt: "Approve vendor invoice #4821 variance",
+        experienceId: "exp-proxy-timeout",
+        correlationId: "corr-proxy-timeout",
+        durableStateRef: "state-proxy-timeout",
+        manifest: getValidatedManifests()["fluent-ui"],
+        rawContext: {
+          locale: "en-US",
+          surfaceDensity: "compact",
+          tenantId: "tenant-acme",
+        },
+        subject: {
+          subjectId: "user:finance-reviewer-104",
+          subjectType: "human",
+          assuranceLevel: "high",
+        },
+        policyFixture: { mode: "allow" },
+        rpasClient,
+        classifier,
+        classifierTimeoutMs: 40,
+        nowIso: "2026-12-20T18:03:00Z",
+      });
+      expect(timeoutRun.stage1Classifier?.classifierFailed).toBe(true);
+      expect(timeoutRun.stage1Classifier?.timedOut).toBe(true);
+      expect(timeoutRun.boundaryFailClosed).toBe(true);
+      expect(timeoutRun.stageTrace[0]?.status).toBe("blocked_fail_closed");
+      expect(timeoutRun.experience.status).toBe("fallback");
+      expect(timeoutRun.activeSlot.fallbackActive).toBe(true);
+      expect(timeoutRun.decision.verdict).toBe("deny");
+      expect(timeoutRun.decision.grantedCapabilities).toEqual([]);
+      proxy.setFaultConfig({ delayMs: 0 });
+
+      // 4. OpenAI-compatible strict JSON schema forwarding + Gemini responseSchema
+      let openAiPayload: Record<string, unknown> | null = null;
+      const openAiParsed = await classifyWithOpenAiCompatible({
+        requestBody: {
+          rawPrompt: "Audit invoice ledger",
+          allowedCapabilityIds: Object.values(CAPABILITY_IDS),
+          allowedActionClasses: ["read", "draft", "approve", "admin"],
+        },
+        endpointUrl: "https://api.example.test/v1/chat/completions",
+        apiKey: "test-key",
+        fetchFn: async (_url, init) => {
+          openAiPayload = JSON.parse(String(init?.body ?? "{}"));
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      intent: {
+                        intentId: "intent-openai-audit",
+                        goal: "Audit invoice ledger",
+                        actionClass: "read",
+                        interpretationMode: "probabilistic",
+                        interpretationConfidence: 0.91,
+                      },
+                      candidateCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+                      suggestedAction: "query_audit_entries",
+                      resourceScope: "urn:fui:audit:ledger:read",
+                      requiresClarification: false,
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        },
+      });
+      expect(
+        (
+          openAiPayload as unknown as {
+            response_format?: { json_schema?: { strict?: boolean; schema?: unknown } };
+          }
+        )?.response_format?.json_schema
+      ).toEqual({
+        name: "ParsedStage1Intent",
+        strict: true,
+        schema: STAGE1_CLASSIFIER_JSON_SCHEMA,
+      });
+      expect((openAiParsed as { suggestedAction: string }).suggestedAction).toBe(
+        "query_audit_entries"
+      );
+
+      let geminiHeaders: Headers | Record<string, string> | undefined;
+      const geminiParsed = await classifyWithGemini({
+        requestBody: { rawPrompt: "Approve invoice variance" },
+        apiKey: "gemini-test-key",
+        baseUrl: "https://gemini.example.test/v1beta",
+        fetchFn: async (url, init) => {
+          expect(String(url)).toContain("gemini-2.5-flash:generateContent");
+          geminiHeaders = init?.headers as Record<string, string>;
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          intent: {
+                            intentId: "intent-gemini-approve",
+                            goal: "Approve invoice variance",
+                            actionClass: "approve",
+                            interpretationMode: "probabilistic",
+                            interpretationConfidence: 0.94,
+                          },
+                          candidateCapabilityId:
+                            CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW,
+                          suggestedAction: "approve_invoice_variance",
+                          resourceScope: "urn:fui:finance:invoice:4821",
+                          requiresClarification: false,
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        },
+      });
+      expect((geminiHeaders as Record<string, string>)["x-goog-api-key"]).toBe(
+        "gemini-test-key"
+      );
+      expect(
+        (geminiParsed as { candidateCapabilityId: string })
+          .candidateCapabilityId
+      ).toBe(CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW);
+    } finally {
+      await proxy.close();
+      await rpas.close();
+      await downstream.close();
+    }
   });
 });

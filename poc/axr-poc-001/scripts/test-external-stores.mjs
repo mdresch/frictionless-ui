@@ -76,6 +76,8 @@ async function runPostgresSuite(url, runId) {
 
   const cpStore = createPgCheckpointStore({ pool, tableName: checkpointTable });
   const dsStore = createPgDownstreamStore({ pool });
+  let initialInvoice = null;
+  let baselineCount = null;
 
   try {
     // 1. Checkpoints: save seq=1, verify stripped decision ref, block stale seq=1, race seq=2.
@@ -121,9 +123,9 @@ async function runPostgresSuite(url, runId) {
     assert.ok(refs.includes(durableStateRef));
 
     // 2. Downstream: pre-seed schema, then run 4 concurrent distinct decisions + replay test.
-    const initialInvoice = await dsStore.getInvoiceState("4821");
+    initialInvoice = await dsStore.getInvoiceState("4821");
     assert.ok(initialInvoice);
-    const baselineCount = initialInvoice.mutations.length;
+    baselineCount = initialInvoice.mutations.length;
 
     const concurrentMutations = await Promise.all(
       decisionIds.map((decisionId, idx) =>
@@ -183,7 +185,7 @@ async function runPostgresSuite(url, runId) {
         [decisionIds]
       )
       .catch(() => {});
-    if (baselineCount === 0) {
+    if (initialInvoice && baselineCount === 0) {
       await pool
         .query(
           "UPDATE downstream_ledger SET status = $1, erp_hold_active = $2 WHERE invoice_id = '4821'",
