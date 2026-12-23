@@ -6,6 +6,10 @@ import antdManifestJson from "../../../../examples/axr-contract-001/valid-provid
 import mantineManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-mantine.json";
 import chakraManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-chakra.json";
 import reactAriaManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-react-aria.json";
+import carbonManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-carbon.json";
+import headlessUiManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-headless-ui.json";
+import herouiManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-heroui.json";
+import adaptiveCardsManifestJson from "../../../../examples/axr-contract-001/valid-provider-manifest-adaptive-cards.json";
 import type { ProviderManifest } from "../generated/contracts";
 import { validateProviderManifest } from "../contracts/validators";
 
@@ -17,7 +21,11 @@ export type SupportedProviderId =
   | "antd"
   | "mantine"
   | "chakra-ui"
-  | "react-aria";
+  | "react-aria"
+  | "carbon"
+  | "headless-ui"
+  | "heroui"
+  | "adaptive-cards";
 
 export interface ProviderMeta {
   id: SupportedProviderId;
@@ -34,6 +42,10 @@ export const STUDIO_PROVIDERS: readonly ProviderMeta[] = [
   { id: "mantine", shortLabel: "Mantine", label: "Mantine UI" },
   { id: "chakra-ui", shortLabel: "Chakra", label: "Chakra UI" },
   { id: "react-aria", shortLabel: "Aria", label: "React Aria" },
+  { id: "carbon", shortLabel: "Carbon", label: "IBM Carbon" },
+  { id: "headless-ui", shortLabel: "Headless", label: "Headless UI" },
+  { id: "heroui", shortLabel: "HeroUI", label: "HeroUI" },
+  { id: "adaptive-cards", shortLabel: "Adaptive", label: "Adaptive Cards" },
 ];
 
 const RAW_MANIFESTS: Record<SupportedProviderId, unknown> = {
@@ -45,6 +57,10 @@ const RAW_MANIFESTS: Record<SupportedProviderId, unknown> = {
   mantine: mantineManifestJson,
   "chakra-ui": chakraManifestJson,
   "react-aria": reactAriaManifestJson,
+  carbon: carbonManifestJson,
+  "headless-ui": headlessUiManifestJson,
+  heroui: herouiManifestJson,
+  "adaptive-cards": adaptiveCardsManifestJson,
 };
 
 export function getValidatedManifests(): Record<
@@ -60,5 +76,9 @@ export function getValidatedManifests(): Record<
     mantine: validateProviderManifest(RAW_MANIFESTS.mantine),
     "chakra-ui": validateProviderManifest(RAW_MANIFESTS["chakra-ui"]),
     "react-aria": validateProviderManifest(RAW_MANIFESTS["react-aria"]),
+    carbon: validateProviderManifest(RAW_MANIFESTS.carbon),
+    "headless-ui": validateProviderManifest(RAW_MANIFESTS["headless-ui"]),
+    heroui: validateProviderManifest(RAW_MANIFESTS.heroui),
+    "adaptive-cards": validateProviderManifest(RAW_MANIFESTS["adaptive-cards"]),
   };
 }

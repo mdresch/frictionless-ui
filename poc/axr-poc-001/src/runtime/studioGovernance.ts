@@ -39,31 +39,39 @@ export async function runStudioGovernanceCheck(params: {
 }): Promise<StudioGovernanceRecord> {
   const manifests = getValidatedManifests();
   // Select a schema-matched capability for each provider manifest:
-  // fluent-ui -> governance review (`approve`), mui/antd -> audit trail (`read`),
-  // radix-ui/shadcn-ui/mantine/chakra-ui/react-aria -> composable surface (`draft`)
+  // fluent-ui -> governance review (`approve`), mui/antd/carbon -> audit trail (`read`),
+  // radix-ui/shadcn-ui/mantine/chakra-ui/react-aria/headless-ui/heroui/adaptive-cards -> composable surface (`draft`)
   const contractCapability =
     params.providerId === "fluent-ui"
       ? CAPABILITY_IDS.GOVERNANCE_EXCEPTION_REVIEW
-      : params.providerId === "mui" || params.providerId === "antd"
+      : params.providerId === "mui" ||
+          params.providerId === "antd" ||
+          params.providerId === "carbon"
         ? CAPABILITY_IDS.AUDIT_TRAIL
         : CAPABILITY_IDS.INTENT_INPUT_DIALOG;
 
   const actionClass =
     params.providerId === "fluent-ui"
       ? ("approve" as const)
-      : params.providerId === "mui" || params.providerId === "antd"
+      : params.providerId === "mui" ||
+          params.providerId === "antd" ||
+          params.providerId === "carbon"
         ? ("read" as const)
         : ("draft" as const);
 
   const requestedAction =
     params.providerId === "fluent-ui"
       ? "approve_invoice_variance"
-      : params.providerId === "mui" || params.providerId === "antd"
+      : params.providerId === "mui" ||
+          params.providerId === "antd" ||
+          params.providerId === "carbon"
         ? "query_audit_entries"
         : "capture_draft_intent";
 
   const resourceScope =
-    params.providerId === "mui" || params.providerId === "antd"
+    params.providerId === "mui" ||
+    params.providerId === "antd" ||
+    params.providerId === "carbon"
       ? "urn:fui:audit:ledger:read"
       : "urn:fui:finance:invoice:4821";
 

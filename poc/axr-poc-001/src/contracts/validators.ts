@@ -4,6 +4,7 @@ import providerManifestSchema from "../../../../schemas/axr-contract-001/provide
 import experienceInstanceSchema from "../../../../schemas/axr-contract-001/experience-instance.schema.json";
 import authorizationDecisionSchema from "../../../../schemas/axr-contract-001/authorization-decision.schema.json";
 import outcomeEvidenceSchema from "../../../../schemas/axr-contract-001/outcome-evidence.schema.json";
+import screenLayoutSchema from "../../../../schemas/axr-contract-001/screen-layout.schema.json";
 import continuityHandoffSchema from "../../../../schemas/axr-contract-002/continuity-handoff.schema.json";
 import type {
   AuthorizationDecision,
@@ -11,6 +12,7 @@ import type {
   ExperienceInstance,
   OutcomeEvidence,
   ProviderManifest,
+  ScreenLayout,
 } from "../generated/contracts";
 import { ACTION_CLASS_RANK } from "../catalog/capabilityCatalog";
 import { computeCanonicalSha256 } from "../runtime/outcomeDigest";
@@ -33,9 +35,112 @@ const validateDecisionSchema = ajv.compile<AuthorizationDecision>(
 const validateEvidenceSchema = ajv.compile<OutcomeEvidence>(
   outcomeEvidenceSchema
 );
+const validateScreenLayoutSchema = ajv.compile<ScreenLayout>(
+  screenLayoutSchema
+);
 const validateHandoffSchema = ajv.compile<ContinuityHandoff>(
   continuityHandoffSchema
 );
+
+export interface AdaptiveCardInput {
+  $schema?: string;
+  type: "AdaptiveCard";
+  version: string;
+  body: Array<Record<string, unknown>>;
+  actions?: Array<Record<string, unknown>>;
+  [k: string]: unknown;
+}
+
+const ADAPTIVE_CARD_ELEMENT_TYPES = [
+  "Container",
+  "ColumnSet",
+  "Column",
+  "TextBlock",
+  "FactSet",
+  "Table",
+  "ActionSet",
+  "Input.Text",
+  "Input.Number",
+  "Input.Toggle",
+  "Input.ChoiceSet",
+] as const;
+
+const adaptiveCardInputSchema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  type: "object",
+  additionalProperties: false,
+  required: ["type", "version", "body"],
+  properties: {
+    $schema: { type: "string", minLength: 1 },
+    type: { const: "AdaptiveCard" },
+    version: { type: "string", pattern: "^1\\.[2-6]$" },
+    fallbackText: { type: "string" },
+    speak: { type: "string" },
+    lang: { type: "string" },
+    body: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        required: ["type"],
+        properties: {
+          type: { enum: [...ADAPTIVE_CARD_ELEMENT_TYPES] },
+        },
+        additionalProperties: true,
+      },
+    },
+    actions: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["type"],
+        properties: {
+          type: {
+            enum: ["Action.Submit", "Action.OpenUrl"],
+          },
+          title: { type: "string" },
+          url: { type: "string" },
+        },
+        additionalProperties: true,
+      },
+    },
+  },
+} as const;
+
+const validateAdaptiveCardInputSchema = ajv.compile<AdaptiveCardInput>(
+  adaptiveCardInputSchema
+);
+
+const UNSAFE_UI_MARKUP_RE =
+  /<script\b|javascript:|on\w+\s*=|document\.cookie/i;
+
+const FORBIDDEN_LAYOUT_AUTHORITY_KEY_RE =
+  /^(?:permissions?|roles?|scopes?|tokens?|access_?token|refresh_?token|session_?token|id_?token|auth|authz|authn|rpas_?grant|rpas_?decision|entitlements?|granted_?capabilities|delegated_?auth|secret|credentials?|bearer|jwt|api_?key)$/i;
+
+function scanLayoutTreeForHazards(value: unknown, path = "root"): string[] {
+  const issues: string[] = [];
+  if (typeof value === "string") {
+    if (UNSAFE_UI_MARKUP_RE.test(value)) {
+      issues.push(`${path} contains unsafe script or inline handler markup`);
+    }
+    return issues;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, idx) => {
+      issues.push(...scanLayoutTreeForHazards(item, `${path}[${idx}]`));
+    });
+    return issues;
+  }
+  if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_LAYOUT_AUTHORITY_KEY_RE.test(k)) {
+        issues.push(`${path}.${k} violates zero-authority UI schema rules`);
+      }
+      issues.push(...scanLayoutTreeForHazards(v, `${path}.${k}`));
+    }
+  }
+  return issues;
+}
 
 export function verifyRunCorrelation(
   experience: ExperienceInstance,
@@ -215,6 +320,68 @@ export function validateContinuityHandoff(data: unknown): ContinuityHandoff {
         issues.push(
           "preservedIntent.actionClass must match scopeTransition.targetActionClass"
         );
+      }
+      return issues;
+    }
+  );
+}
+
+export function validateScreenLayout(data: unknown): ScreenLayout {
+  return assertSchema(
+    validateScreenLayoutSchema,
+    "ScreenLayout",
+    data,
+    (layout) => {
+      const issues = scanLayoutTreeForHazards(layout, "ScreenLayout");
+      if (
+        layout.layoutMode === "multi_column" &&
+        (!Array.isArray(layout.layoutTracks) || layout.layoutTracks.length < 2)
+      ) {
+        issues.push(
+          "layoutMode='multi_column' requires at least 2 layoutTracks CSS track definitions"
+        );
+      }
+      layout.blocks.forEach((block, idx) => {
+        if (block.type === "data_table") {
+          const colCount = block.columns.length;
+          block.rows.forEach((row, rowIdx) => {
+            if (row.cells.length !== colCount) {
+              issues.push(
+                `blocks[${idx}].rows[${rowIdx}].cells length (${row.cells.length}) must match columns length (${colCount})`
+              );
+            }
+          });
+        } else if (block.type === "controls_bar") {
+          if (block.sliderMax <= block.sliderMin) {
+            issues.push(
+              `blocks[${idx}] sliderMax (${block.sliderMax}) must exceed sliderMin (${block.sliderMin})`
+            );
+          }
+        }
+      });
+      return issues;
+    }
+  );
+}
+
+export function validateAdaptiveCardInput(data: unknown): AdaptiveCardInput {
+  return assertSchema(
+    validateAdaptiveCardInputSchema,
+    "AdaptiveCardInput",
+    data,
+    (card) => {
+      const issues = scanLayoutTreeForHazards(card, "AdaptiveCard");
+      if (Array.isArray(card.actions)) {
+        card.actions.forEach((action, idx) => {
+          if (action.type === "Action.OpenUrl") {
+            const url = typeof action.url === "string" ? action.url.trim() : "";
+            if (!/^https?:\/\//i.test(url)) {
+              issues.push(
+                `AdaptiveCard.actions[${idx}].url must use http:// or https:// scheme`
+              );
+            }
+          }
+        });
       }
       return issues;
     }

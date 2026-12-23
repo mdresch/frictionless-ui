@@ -1,0 +1,648 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fui.architecture/schemas/axr-contract-001/v0.2/screen-layout.schema.json",
+  "title": "ScreenLayout",
+  "description": "Strict Draft 2020-12 schema for Frictionless UI Studio screen layouts combining the 12 composable DesignBlock primitives, required WAI-ARIA landmark metadata, and W3C Design Tokens Format Module (v2025.10) theme tokens without any implicit execution authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractId",
+    "contractVersion",
+    "objectType",
+    "pageId",
+    "title",
+    "routeSlug",
+    "archetypeLabel",
+    "waiAria",
+    "designTokens",
+    "blocks"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://fui.architecture/schemas/axr-contract-001/v0.2/screen-layout.schema.json"
+    },
+    "contractId": {
+      "const": "AXR-CONTRACT-001"
+    },
+    "contractVersion": {
+      "const": "0.2"
+    },
+    "objectType": {
+      "const": "ScreenLayout"
+    },
+    "pageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "routeSlug": {
+      "type": "string",
+      "minLength": 1
+    },
+    "archetypeLabel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "layoutMode": {
+      "type": "string",
+      "enum": ["single", "sharepoint_two_third", "multi_column"]
+    },
+    "layoutTracks": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "pattern": "^(?:[1-9][0-9]*fr|[1-9][0-9]{1,3}px|minmax\\((?:0|[1-9][0-9]*px),(?:[1-9][0-9]*fr|[1-9][0-9]{1,3}px)\\))$"
+      }
+    },
+    "displayMode": {
+      "type": "string",
+      "enum": ["fullscreen", "inline", "compact_320"]
+    },
+    "preferredProvider": {
+      "type": "string",
+      "enum": [
+        "fluent-ui",
+        "mui",
+        "radix-ui",
+        "shadcn-ui",
+        "antd",
+        "mantine",
+        "chakra-ui",
+        "react-aria",
+        "carbon",
+        "headless-ui",
+        "heroui",
+        "adaptive-cards"
+      ]
+    },
+    "darkSurface": {
+      "type": "boolean"
+    },
+    "waiAria": {
+      "$ref": "#/$defs/waiAriaMetadata"
+    },
+    "designTokens": {
+      "$ref": "#/$defs/dtcgDesignTokens"
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/designBlock"
+      }
+    }
+  },
+  "$defs": {
+    "waiAriaMetadata": {
+      "title": "WaiAriaMetadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["landmarkRole", "label", "wcagLevel", "liveRegionPoliteness"],
+      "properties": {
+        "landmarkRole": {
+          "type": "string",
+          "enum": ["main", "region", "application", "form", "complementary"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wcagLevel": {
+          "type": "string",
+          "enum": ["AA", "AAA"]
+        },
+        "headingLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "liveRegionPoliteness": {
+          "type": "string",
+          "enum": ["off", "polite", "assertive"]
+        }
+      }
+    },
+    "dtcgColorToken": {
+      "title": "DtcgColorToken",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "$value"],
+      "properties": {
+        "$type": {
+          "const": "color"
+        },
+        "$description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "$value": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["colorSpace", "components", "hex"],
+              "properties": {
+                "colorSpace": {
+                  "type": "string",
+                  "enum": ["srgb", "display-p3", "oklch"]
+                },
+                "components": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "hex": {
+                  "type": "string",
+                  "pattern": "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "dtcgDimensionToken": {
+      "title": "DtcgDimensionToken",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "$value"],
+      "properties": {
+        "$type": {
+          "const": "dimension"
+        },
+        "$description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "$value": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?(?:px|rem)$"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "unit"],
+              "properties": {
+                "value": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": ["px", "rem"]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "dtcgDesignTokens": {
+      "title": "W3cDtcgDesignTokens",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$schema", "color"],
+      "properties": {
+        "$schema": {
+          "const": "https://www.designtokens.org/schemas/2025.10/format.json"
+        },
+        "color": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["surface", "accent", "textPrimary"],
+          "properties": {
+            "surface": { "$ref": "#/$defs/dtcgColorToken" },
+            "card": { "$ref": "#/$defs/dtcgColorToken" },
+            "subtle": { "$ref": "#/$defs/dtcgColorToken" },
+            "border": { "$ref": "#/$defs/dtcgColorToken" },
+            "accent": { "$ref": "#/$defs/dtcgColorToken" },
+            "accentText": { "$ref": "#/$defs/dtcgColorToken" },
+            "textPrimary": { "$ref": "#/$defs/dtcgColorToken" },
+            "textMuted": { "$ref": "#/$defs/dtcgColorToken" }
+          }
+        },
+        "dimension": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "radius": { "$ref": "#/$defs/dtcgDimensionToken" },
+            "gap": { "$ref": "#/$defs/dtcgDimensionToken" },
+            "maxWidth": { "$ref": "#/$defs/dtcgDimensionToken" }
+          }
+        }
+      }
+    },
+    "heroBlock": {
+      "title": "ScreenHeroBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "headline", "subheadline", "primaryCta"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "hero" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "eyebrow": { "type": "string" },
+        "headline": { "type": "string", "minLength": 1 },
+        "subheadline": { "type": "string", "minLength": 1 },
+        "primaryCta": { "type": "string", "minLength": 1 },
+        "secondaryCta": { "type": "string" },
+        "highlights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1 },
+              "value": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "kpiGridBlock": {
+      "title": "ScreenKpiGridBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "items"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "kpi_grid" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "value", "delta", "positive"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "label": { "type": "string", "minLength": 1 },
+              "value": { "type": "string", "minLength": 1 },
+              "delta": { "type": "string" },
+              "positive": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "chartBlock": {
+      "title": "ScreenChartBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "points"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "chart" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "type": "string" },
+        "unitPrefix": { "type": "string" },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1 },
+              "value": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "dataTableBlock": {
+      "title": "ScreenDataTableBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "columns", "rows"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "data_table" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "cells", "status", "statusLabel"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "cells": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string" }
+              },
+              "status": {
+                "type": "string",
+                "enum": ["active", "pending", "risk"]
+              },
+              "statusLabel": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "cardGridBlock": {
+      "title": "ScreenCardGridBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "columns", "cards"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "card_grid" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "columns": {
+          "type": "integer",
+          "enum": [2, 3]
+        },
+        "cards": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "description"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "badge": { "type": "string" },
+              "title": { "type": "string", "minLength": 1 },
+              "description": { "type": "string", "minLength": 1 },
+              "metric": { "type": "string" },
+              "footer": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "pricingTiersBlock": {
+      "title": "ScreenPricingTiersBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "seatCount", "annualBilling", "tiers"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "pricing_tiers" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "seatCount": { "type": "number", "minimum": 1 },
+        "annualBilling": { "type": "boolean" },
+        "tiers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "monthlyPerSeatEur",
+              "description",
+              "features"
+            ],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "monthlyPerSeatEur": { "type": "number", "minimum": 0 },
+              "description": { "type": "string", "minLength": 1 },
+              "features": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "highlighted": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "kanbanBlock": {
+      "title": "ScreenKanbanBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "columns"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "kanban" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "cards"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "label": { "type": "string", "minLength": 1 },
+              "cards": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "tag"],
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "title": { "type": "string", "minLength": 1 },
+                    "tag": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "formCardBlock": {
+      "title": "ScreenFormCardBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "submitLabel", "fields"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "form_card" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "type": "string" },
+        "submitLabel": { "type": "string", "minLength": 1 },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "kind", "value"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "label": { "type": "string", "minLength": 1 },
+              "kind": {
+                "type": "string",
+                "enum": ["text", "email", "select", "toggle"]
+              },
+              "placeholder": { "type": "string" },
+              "options": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "value": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "controlsBarBlock": {
+      "title": "ScreenControlsBarBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "title",
+        "sliderLabel",
+        "sliderMin",
+        "sliderMax",
+        "sliderStep",
+        "sliderValue",
+        "toggleLabel",
+        "toggleActive"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "controls_bar" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "sliderLabel": { "type": "string", "minLength": 1 },
+        "sliderMin": { "type": "number" },
+        "sliderMax": { "type": "number" },
+        "sliderStep": { "type": "number", "exclusiveMinimum": 0 },
+        "sliderValue": { "type": "number" },
+        "sliderUnitPrefix": { "type": "string" },
+        "toggleLabel": { "type": "string", "minLength": 1 },
+        "toggleActive": { "type": "boolean" }
+      }
+    },
+    "checklistBlock": {
+      "title": "ScreenChecklistBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "filter", "items"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "checklist" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "filter": {
+          "type": "string",
+          "enum": ["all", "open", "done"]
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "tag", "done"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "text": { "type": "string", "minLength": 1 },
+              "tag": { "type": "string", "minLength": 1 },
+              "done": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "faqBlock": {
+      "title": "ScreenFaqBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "items"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "faq" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "question", "answer"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "question": { "type": "string", "minLength": 1 },
+              "answer": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "calloutBlock": {
+      "title": "ScreenCalloutBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "tone", "title", "body"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "const": "callout" },
+        "ariaLabel": { "type": "string", "minLength": 1 },
+        "tone": {
+          "type": "string",
+          "enum": ["info", "success", "warning", "error"]
+        },
+        "title": { "type": "string", "minLength": 1 },
+        "body": { "type": "string", "minLength": 1 }
+      }
+    },
+    "designBlock": {
+      "title": "DesignBlock",
+      "oneOf": [
+        { "$ref": "#/$defs/heroBlock" },
+        { "$ref": "#/$defs/kpiGridBlock" },
+        { "$ref": "#/$defs/chartBlock" },
+        { "$ref": "#/$defs/dataTableBlock" },
+        { "$ref": "#/$defs/cardGridBlock" },
+        { "$ref": "#/$defs/pricingTiersBlock" },
+        { "$ref": "#/$defs/kanbanBlock" },
+        { "$ref": "#/$defs/formCardBlock" },
+        { "$ref": "#/$defs/controlsBarBlock" },
+        { "$ref": "#/$defs/checklistBlock" },
+        { "$ref": "#/$defs/faqBlock" },
+        { "$ref": "#/$defs/calloutBlock" }
+      ]
+    }
+  }
+}

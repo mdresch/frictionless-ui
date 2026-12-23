@@ -11,6 +11,10 @@ const PROVIDER_FALLBACK_LABEL: Record<SupportedProviderId, string> = {
   mantine: "Mantine Accessible Fallback",
   "chakra-ui": "Chakra UI Accessible Fallback",
   "react-aria": "React Aria Accessible Fallback",
+  carbon: "IBM Carbon Accessible Fallback",
+  "headless-ui": "Headless UI Accessible Fallback",
+  heroui: "HeroUI Accessible Fallback",
+  "adaptive-cards": "Adaptive Cards Accessible Fallback",
 };
 
 export interface EagerAccessibleFallbackProps {

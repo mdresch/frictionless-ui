@@ -49,7 +49,10 @@ import {
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
 import { getValidatedManifests } from "../catalog/providerManifests";
 import { ContractValidationError } from "../contracts/jsonGuard.mjs";
-import { verifyOutcomeEvidenceDigest } from "../contracts/validators";
+import {
+  validateScreenLayout,
+  verifyOutcomeEvidenceDigest,
+} from "../contracts/validators";
 import {
   resumeFromContinuityHandoff,
   runAxrPipeline,
@@ -3234,6 +3237,7 @@ describe("AXR-POC-001 v0.6 Step 2: Companion Stage 1 CORS/JSON-Schema Classifier
       const composed = (await composeRes.json()) as {
         spec: { blocks: Array<{ type: string }> };
       };
+      expect(validateScreenLayout(composed.spec).objectType).toBe("ScreenLayout");
       expect(composed.spec.blocks.map((b) => b.type)).toContain("kpi_grid");
 
       const refineRes = await fetch(proxy.composeUrl, {
@@ -3248,6 +3252,7 @@ describe("AXR-POC-001 v0.6 Step 2: Companion Stage 1 CORS/JSON-Schema Classifier
       const refined = (await refineRes.json()) as {
         spec: { blocks: Array<{ type: string }> };
       };
+      expect(validateScreenLayout(refined.spec).objectType).toBe("ScreenLayout");
       expect(refined.spec.blocks.map((b) => b.type)).toContain("faq");
 
       const unsafeRes = await fetch(proxy.composeUrl, {

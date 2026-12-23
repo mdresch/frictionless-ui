@@ -114,6 +114,10 @@ const ACCENT_MAP: Record<SupportedProviderId, { light: string; dark: string }> =
   mantine: { light: "#228be6", dark: "#4dabf7" },
   "chakra-ui": { light: "#319795", dark: "#4fd1c5" },
   "react-aria": { light: "#5b21b6", dark: "#a78bfa" },
+  carbon: { light: "#0f62fe", dark: "#78a9ff" },
+  "headless-ui": { light: "#047857", dark: "#34d399" },
+  heroui: { light: "#006fee", dark: "#338ef7" },
+  "adaptive-cards": { light: "#0078d4", dark: "#479ef5" },
 };
 
 export function resolveStudioPalette(
@@ -127,7 +131,8 @@ export function resolveStudioPalette(
     (providerId === "radix-ui" ||
       providerId === "shadcn-ui" ||
       providerId === "fluent-ui" ||
-      providerId === "chakra-ui")
+      providerId === "chakra-ui" ||
+      providerId === "headless-ui")
       ? "#09090b"
       : "#ffffff";
 

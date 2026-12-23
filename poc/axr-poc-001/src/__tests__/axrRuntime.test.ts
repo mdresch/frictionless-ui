@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { compileSpecToAdaptiveCard } from "../catalog/adaptiveCardCompiler";
 import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
+import type { ComposedPageSpec } from "../catalog/designBlockCatalog";
 import { getValidatedManifests } from "../catalog/providerManifests";
+import {
+  composedSpecToW3cScreenLayout,
+  loadScreenLayoutFromJson,
+} from "../catalog/screenLayoutLoader";
 import {
   ContractValidationError,
   parseContractJson,
@@ -9,6 +15,7 @@ import {
   validateExperienceInstance,
   validateOutcomeEvidence,
   validateProviderManifest,
+  validateScreenLayout,
   verifyOutcomeEvidenceDigest,
   verifyRunCorrelation,
 } from "../contracts/validators";
@@ -30,17 +37,21 @@ const RAW_EXAMPLES = import.meta.glob("../../../../examples/**/*.json", {
 }) as Record<string, string>;
 
 describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
-  it("validates all eight provider manifests against AXR-CONTRACT-001 v0.2", () => {
+  it("validates all twelve provider manifests against AXR-CONTRACT-001 v0.2", () => {
     const manifests = getValidatedManifests();
-    expect(Object.keys(manifests)).toHaveLength(8);
+    expect(Object.keys(manifests)).toHaveLength(12);
     expect(manifests["radix-ui"].providerTier).toBe("unstyled_primitive");
     expect(manifests["shadcn-ui"].providerTier).toBe("unstyled_primitive");
     expect(manifests["react-aria"].providerTier).toBe("unstyled_primitive");
+    expect(manifests["headless-ui"].providerTier).toBe("unstyled_primitive");
     expect(manifests.mui.providerTier).toBe("enterprise_system");
     expect(manifests["fluent-ui"].providerTier).toBe("enterprise_system");
     expect(manifests.antd.providerTier).toBe("enterprise_system");
     expect(manifests.mantine.providerTier).toBe("enterprise_system");
     expect(manifests["chakra-ui"].providerTier).toBe("enterprise_system");
+    expect(manifests.carbon.providerTier).toBe("enterprise_system");
+    expect(manifests.heroui.providerTier).toBe("enterprise_system");
+    expect(manifests["adaptive-cards"].providerTier).toBe("enterprise_system");
     for (const manifest of Object.values(manifests)) {
       expect(manifest.containsAuthority).toBe(false);
       expect(manifest.containsRuntimeState).toBe(false);
@@ -185,6 +196,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
           return validateAuthorizationDecision(obj);
         case "OutcomeEvidence":
           return validateOutcomeEvidence(obj);
+        case "ScreenLayout":
+          return validateScreenLayout(obj);
         case "ContinuityHandoff":
           return validateContinuityHandoff(obj);
         default:
@@ -209,8 +222,8 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
       }
     }
 
-    expect(validCount).toBe(16);
-    expect(invalidCount).toBe(10);
+    expect(validCount).toBe(21);
+    expect(invalidCount).toBe(11);
   });
 
   it("rejects duplicate JSON keys at runtime and verifies run correlation", async () => {
@@ -871,6 +884,265 @@ describe("AXR-POC-001 Runtime, RPAS Governance, and Continuity", () => {
     expect(timeoutRes.timedOut).toBe(true);
     expect(timeoutRes.candidateCapabilityId).toBe(
       CAPABILITY_IDS.ACCESSIBLE_FALLBACK
+    );
+  });
+
+  it("validates W3C ScreenLayout Draft 2020-12 + DTCG v2025.10 + WAI-ARIA and round-trips Adaptive Card v1.5 fail-closed", () => {
+    const richSpec: ComposedPageSpec = {
+      pageId: "roundtrip-12",
+      title: "Full 12-Block Enterprise Suite",
+      routeSlug: "enterprise/suite",
+      archetypeLabel: "SharePoint Look Book · Enterprise Suite",
+      layoutMode: "sharepoint_two_third",
+      blocks: [
+        {
+          id: "blk-hero",
+          type: "hero",
+          ariaLabel: "Primary Hero",
+          eyebrow: "Release 2026",
+          headline: "Enterprise Control Plane",
+          subheadline: "Zero-trust multi-provider workflows.",
+          primaryCta: "Launch",
+          secondaryCta: "Docs",
+          highlights: [{ label: "SLA", value: "99.99%" }],
+        },
+        {
+          id: "blk-kpi",
+          type: "kpi_grid",
+          title: "Key Signals",
+          items: [
+            { id: "k1", label: "Active Tenants", value: "1,420", delta: "+12%", positive: true },
+          ],
+        },
+        {
+          id: "blk-chart",
+          type: "chart",
+          title: "Throughput",
+          unitPrefix: "$",
+          points: [
+            { label: "Jan", value: 1200 },
+            { label: "Feb", value: 1850 },
+          ],
+        },
+        {
+          id: "blk-tbl",
+          type: "data_table",
+          title: "Tenants",
+          columns: ["Tenant", "Status"],
+          rows: [
+            { id: "r1", cells: ["Contoso", "Verified"], status: "active", statusLabel: "Verified" },
+          ],
+        },
+        {
+          id: "blk-cards",
+          type: "card_grid",
+          title: "Modules",
+          columns: 2,
+          cards: [
+            { id: "c1", badge: "Core", title: "RPAS Engine", description: "Fail-closed PDP", metric: "2ms" },
+          ],
+        },
+        {
+          id: "blk-ctrl",
+          type: "controls_bar",
+          title: "Budget Cap",
+          sliderLabel: "Max EUR",
+          sliderMin: 100,
+          sliderMax: 1000,
+          sliderStep: 50,
+          sliderValue: 500,
+          sliderUnitPrefix: "€",
+          toggleLabel: "Strict Audit",
+          toggleActive: true,
+        },
+        {
+          id: "blk-price",
+          type: "pricing_tiers",
+          title: "Team Pricing",
+          seatCount: 40,
+          annualBilling: true,
+          tiers: [
+            {
+              id: "t1",
+              name: "Pro",
+              monthlyPerSeatEur: 25,
+              description: "Pro tier",
+              features: ["SSO", "Audit Trail"],
+              highlighted: true,
+            },
+          ],
+        },
+        {
+          id: "blk-kanban",
+          type: "kanban",
+          title: "Sprint Queue",
+          columns: [
+            { id: "col1", label: "Ready", cards: [{ id: "kc1", title: "Ship W3C Loader", tag: "UX" }] },
+          ],
+        },
+        {
+          id: "blk-form",
+          type: "form_card",
+          title: "Request Access",
+          subtitle: "Scoped intake",
+          submitLabel: "Submit Request",
+          fields: [
+            { id: "email", label: "Work Email", kind: "email", value: "ops@fui.test" },
+            { id: "tier", label: "Plan", kind: "select", options: ["Starter", "Enterprise"], value: "Enterprise" },
+          ],
+        },
+        {
+          id: "blk-check",
+          type: "checklist",
+          title: "Launch Gate",
+          filter: "all",
+          items: [{ id: "ch1", text: "Verify WAI-ARIA landmarks", tag: "A11y", done: true }],
+        },
+        {
+          id: "blk-faq",
+          type: "faq",
+          title: "FAQ",
+          items: [{ id: "f1", question: "Is authority preserved?", answer: "Never without RPAS." }],
+        },
+        {
+          id: "blk-call",
+          type: "callout",
+          tone: "warning",
+          title: "Continuous Governance",
+          body: "RPAS re-evaluates every provider swap.",
+        },
+      ],
+    };
+
+    const w3cLayout = composedSpecToW3cScreenLayout(richSpec, {
+      providerId: "fluent-ui",
+      darkSurface: false,
+      displayMode: "fullscreen",
+    });
+    const reloadedW3c = loadScreenLayoutFromJson(JSON.stringify(w3cLayout), {
+      providerId: "fluent-ui",
+      darkSurface: false,
+      displayMode: "fullscreen",
+    });
+    expect(reloadedW3c.sourceFormat).toBe("fui-w3c-screen-layout");
+    expect(reloadedW3c.spec.blocks).toHaveLength(12);
+    expect(reloadedW3c.waiAria.wcagLevel).toBe("AA");
+
+    // Bidirectional export -> Microsoft Adaptive Card v1.5 JSON -> re-import -> ScreenLayout
+    const adaptiveDoc = compileSpecToAdaptiveCard(richSpec, "inline");
+    const reloadedAdaptive = loadScreenLayoutFromJson(
+      JSON.stringify(adaptiveDoc),
+      {
+        providerId: "carbon",
+        darkSurface: false,
+        displayMode: "fullscreen",
+      }
+    );
+    expect(reloadedAdaptive.sourceFormat).toBe("adaptive-card-v1.5");
+    expect(reloadedAdaptive.displayMode).toBe("inline");
+    expect(reloadedAdaptive.spec.blocks.map((b) => b.type)).toEqual(
+      richSpec.blocks.map((b) => b.type)
+    );
+
+    // Fail-closed guards: duplicate keys, missing waiAria, authority key injection, XSS URL
+    expect(() =>
+      loadScreenLayoutFromJson(
+        '{"type":"AdaptiveCard","type":"AdaptiveCard","version":"1.5","body":[{"type":"TextBlock","text":"hi"}]}',
+        { providerId: "fluent-ui", darkSurface: false, displayMode: "fullscreen" }
+      )
+    ).toThrow(ContractValidationError);
+
+    expect(() =>
+      loadScreenLayoutFromJson(
+        JSON.stringify({
+          contractId: "AXR-CONTRACT-001",
+          contractVersion: "0.2",
+          objectType: "ScreenLayout",
+          pageId: "bad",
+          title: "Missing ARIA",
+          routeSlug: "bad",
+          archetypeLabel: "bad",
+          designTokens: {
+            $schema: "https://www.designtokens.org/schemas/2025.10/format.json",
+            color: {
+              surface: { $type: "color", $value: "#ffffff" },
+              accent: { $type: "color", $value: "#000000" },
+              textPrimary: { $type: "color", $value: "#000000" },
+            },
+          },
+          blocks: [{ id: "c1", type: "callout", tone: "info", title: "Hi", body: "No aria" }],
+        }),
+        { providerId: "fluent-ui", darkSurface: false, displayMode: "fullscreen" }
+      )
+    ).toThrow(ContractValidationError);
+
+    expect(() =>
+      loadScreenLayoutFromJson(
+        JSON.stringify({
+          type: "AdaptiveCard",
+          version: "1.5",
+          body: [{ type: "TextBlock", text: "Evil" }],
+          actions: [
+            {
+              type: "Action.OpenUrl",
+              title: "Steal",
+              url: "javascript:alert(1)",
+            },
+          ],
+        }),
+        { providerId: "fluent-ui", darkSurface: false, displayMode: "fullscreen" }
+      )
+    ).toThrow(ContractValidationError);
+
+    expect(() =>
+      loadScreenLayoutFromJson(
+        JSON.stringify({
+          type: "AdaptiveCard",
+          version: "1.5",
+          body: [
+            {
+              type: "Container",
+              items: [{ type: "TextBlock", text: "Forge", permissions: ["admin"] }],
+            },
+          ],
+        }),
+        { providerId: "fluent-ui", darkSurface: false, displayMode: "fullscreen" }
+      )
+    ).toThrow(ContractValidationError);
+
+    // Reject unmapped Adaptive Card elements fail-closed (no silent partial rendering)
+    expect(() =>
+      loadScreenLayoutFromJson(
+        JSON.stringify({
+          type: "AdaptiveCard",
+          version: "1.5",
+          body: [
+            { type: "TextBlock", text: "Header" },
+            { type: "Media", sources: [] },
+          ],
+        }),
+        { providerId: "fluent-ui", darkSurface: false, displayMode: "fullscreen" }
+      )
+    ).toThrow(ContractValidationError);
+
+    // Verify multi_column layoutMode + layoutTracks invariants
+    const multiSpec: ComposedPageSpec = {
+      ...richSpec,
+      layoutMode: "multi_column",
+      layoutTracks: ["minmax(0,2fr)", "1fr"],
+    };
+    const multiLayout = composedSpecToW3cScreenLayout(multiSpec, {
+      providerId: "fluent-ui",
+      darkSurface: false,
+      displayMode: "fullscreen",
+    });
+    expect(multiLayout.layoutMode).toBe("multi_column");
+    expect(multiLayout.layoutTracks).toEqual(["minmax(0,2fr)", "1fr"]);
+
+    const badMulti = structuredClone(multiLayout);
+    delete badMulti.layoutTracks;
+    expect(() => validateScreenLayout(badMulti)).toThrow(
+      ContractValidationError
     );
   });
 });

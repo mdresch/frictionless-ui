@@ -1,0 +1,103 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ProviderManifest",
+  "manifestId": "pm-carbon-enterprise-0.2",
+  "providerId": "carbon",
+  "providerName": "IBM Carbon Design System Provider",
+  "providerTier": "enterprise_system",
+  "providerVersion": "1.123.0",
+  "capabilities": [
+    {
+      "capabilityId": "cap.audit.trail",
+      "slotKind": "audit_trail",
+      "componentName": "CarbonEnterpriseDataTable",
+      "supportsNonSensitiveFallback": false,
+      "capabilityIdentity": {
+        "providerId": "carbon",
+        "componentId": "carbon.datatable.enterprise",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["tabular_inspection", "filter_sort", "high_contrast_accessibility"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale", "surfaceDensity"],
+        "dataClassification": "restricted",
+        "permittedInformationExposure": "redacted"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": ["audit:ledger:read"],
+        "actionScope": "urn:fui:audit:ledger:read",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AAA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "assistive_tech"],
+        "responsiveBehavior": "adaptive_density",
+        "deterministicFallbackComponent": "CarbonAccessibleFallbackNotification"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["query_audit_entries"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "fail_closed_fallback"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": true,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    },
+    {
+      "capabilityId": "cap.fallback.accessible",
+      "slotKind": "fallback",
+      "componentName": "CarbonAccessibleFallbackNotification",
+      "supportsNonSensitiveFallback": true,
+      "capabilityIdentity": {
+        "providerId": "carbon",
+        "componentId": "carbon.notification.fallback",
+        "contractVersion": "0.2",
+        "supportedInteractionCapabilities": ["status_notice", "reauth_trigger"]
+      },
+      "contextRequirements": {
+        "requiredContextAttributes": ["locale"],
+        "dataClassification": "public",
+        "permittedInformationExposure": "none"
+      },
+      "authorizationRequirements": {
+        "requiredPermissions": [],
+        "actionScope": "urn:fui:public:fallback",
+        "approvalRequirements": "none"
+      },
+      "renderingRequirements": {
+        "accessibilitySemantics": {
+          "wcagLevel": "AAA",
+          "keyboardNavigable": true,
+          "screenReaderAnnounced": true
+        },
+        "supportedInteractionModes": ["pointer", "keyboard", "touch", "assistive_tech"],
+        "responsiveBehavior": "fluid",
+        "deterministicFallbackComponent": "CarbonAccessibleFallbackNotification"
+      },
+      "executionBoundaries": {
+        "permittedActions": ["render_fallback"],
+        "sideEffectClassification": "read_only",
+        "requiresExecutionCorrelationId": true,
+        "failureAndRecoveryBehavior": "fail_closed_fallback"
+      },
+      "evidenceRequirements": {
+        "provenanceRequired": true,
+        "executionRecordRequired": false,
+        "verificationStatusRequired": true,
+        "outcomeAttestationRefRequired": false
+      }
+    }
+  ],
+  "supportedFallbackSlot": "cap.fallback.accessible",
+  "containsRuntimeState": false,
+  "containsAuthority": false
+}

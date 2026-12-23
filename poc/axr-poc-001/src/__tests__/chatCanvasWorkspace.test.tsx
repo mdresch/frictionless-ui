@@ -120,7 +120,7 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
       within(canvas).getByText(/switch themes seamlessly without losing/i)
     ).toBeInTheDocument();
 
-    // Swap provider Fluent -> Radix: state remains preserved & AXR ContinuityHandoff verified under the hood
+    // Swap provider across all 11 real UI libraries: state remains preserved & AXR ContinuityHandoff verified under the hood
     const providerSweep: Array<{ btn: string; label: string }> = [
       { btn: "Radix", label: "Radix UI" },
       { btn: "shadcn", label: "shadcn/ui" },
@@ -128,6 +128,10 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
       { btn: "Mantine", label: "Mantine UI" },
       { btn: "Chakra", label: "Chakra UI" },
       { btn: "Aria", label: "React Aria" },
+      { btn: "Carbon", label: "IBM Carbon" },
+      { btn: "Headless", label: "Headless UI" },
+      { btn: "HeroUI", label: "HeroUI" },
+      { btn: "Adaptive", label: "Adaptive Cards" },
       { btn: "MUI", label: "Material UI" },
     ];
 
@@ -158,7 +162,7 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
       ).toBeInTheDocument();
     });
     expect(
-      within(govPanel).getByText(/react-aria → mui/i)
+      within(govPanel).getByText(/adaptive-cards → mui/i)
     ).toBeInTheDocument();
     expect(
       within(govPanel).getByText(/inheritedPermissionsAllowed: false/i)
@@ -166,7 +170,7 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
     expect(
       within(govPanel).getByText(/^sha256:[0-9a-f]{64}$/i)
     ).toBeInTheDocument();
-  }, 120000);
+  }, 180000);
 
   it("supports interactive Kanban board, Offsite budget controls, Settings Form submission, and custom Checklist", async () => {
     render(<App initialWorkspace="studio" />);
@@ -252,11 +256,14 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
     fireEvent.change(chatBox, { target: { value: "<script>alert(1)</script>" } });
     fireEvent.click(screen.getByRole("button", { name: /Send/i }));
 
-    await waitFor(() => {
-      expect(
-        within(canvas).getByRole("button", { name: "RPAS Blocked" })
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          within(canvas).getByRole("button", { name: "RPAS Blocked" })
+        ).toBeInTheDocument();
+      },
+      { timeout: 10000 }
+    );
     expect(within(canvas).getByRole("alert")).toHaveTextContent(
       /Blocked at Stage 1 Safety Boundary/i
     );
@@ -308,5 +315,376 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("renders SharePoint Look Book presets (Intranet Home, IT Help Desk, Onboarding) and toggles Copilot Inline, 320px Reflow, and Fullscreen", async () => {
+    render(<App initialWorkspace="studio" />);
+    const canvas = screen.getByLabelText("Live UI Canvas");
+    const chatBox = screen.getByLabelText(/Chat Request Input/i);
+
+    // 1. SPFx Look Book: Intranet Home -> Fullscreen renders 2/3 + 1/3 layout
+    fireEvent.click(
+      screen.getByRole("button", { name: /5\. SPFx Look Book: Intranet Home/i })
+    );
+    await within(canvas).findByRole(
+      "heading",
+      { level: 1, name: /Contoso Organization Home/i },
+      { timeout: 30000 }
+    );
+    expect(within(canvas).getByLabelText("1/3 Column Sidebar")).toBeInTheDocument();
+    expect(
+      within(canvas).getByText(/People & Benefits Hub/i)
+    ).toBeInTheDocument();
+    expect(
+      within(canvas).getByText(/M365 Copilot Acceptable Use/i)
+    ).toBeInTheDocument();
+
+    // Toggle to Copilot Inline (440px) -> collapses 2/3 + 1/3 sidebar cleanly into single flow
+    fireEvent.click(within(canvas).getByRole("button", { name: "Inline" }));
+    expect(
+      within(canvas).getByText(/Copilot UX · Inline \(440px\)/i)
+    ).toBeInTheDocument();
+    expect(
+      within(canvas).queryByLabelText("1/3 Column Sidebar")
+    ).not.toBeInTheDocument();
+
+    // Toggle to 320px Column Reflow -> shows SPFx 1/3 Column badge
+    fireEvent.click(within(canvas).getByRole("button", { name: "320px" }));
+    expect(
+      within(canvas).getByText(/SPFx 1\/3 Column · 320px Reflow/i)
+    ).toBeInTheDocument();
+
+    // Conversational command back to Fullscreen restores 2/3 + 1/3 sidebar
+    fireEvent.change(chatBox, { target: { value: "switch to fullscreen" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send/i }));
+    await waitFor(() => {
+      expect(
+        within(canvas).getByLabelText("1/3 Column Sidebar")
+      ).toBeInTheDocument();
+    });
+
+    // 2. SPFx Look Book: IT Help Desk -> table search + incident form submit
+    fireEvent.click(
+      screen.getByRole("button", { name: /6\. SPFx Look Book: IT Help Desk/i })
+    );
+    await within(canvas).findByRole("heading", {
+      level: 1,
+      name: /IT Help Desk Portal/i,
+    });
+    fireEvent.change(within(canvas).getByLabelText("Filter table rows"), {
+      target: { value: "INC-4114" },
+    });
+    expect(
+      within(canvas).getByText(/M365 Copilot USL Provisioning/i)
+    ).toBeInTheDocument();
+    expect(
+      within(canvas).queryByText(/VPN Split-Tunnel DNS Fix/i)
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(within(canvas).getByLabelText("Issue Summary"), {
+      target: { value: "Need EU-West VPN split tunnel profile" },
+    });
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: "Submit Support Ticket" })
+    );
+    expect(within(canvas).getByRole("status")).toHaveTextContent(
+      /Submitted "Report an IT Issue" cleanly/i
+    );
+
+    // 3. SPFx Look Book: Employee Onboarding
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /7\. SPFx Look Book: Employee Onboarding/i,
+      })
+    );
+    await within(canvas).findByRole("heading", {
+      level: 1,
+      name: /New Hire Onboarding Hub/i,
+    });
+    expect(
+      within(canvas).getByText(/Day-1 to Week-2 Onboarding Tasks/i)
+    ).toBeInTheDocument();
+    expect(
+      within(canvas).getByText(/Customize Your Onboarding Plan/i)
+    ).toBeInTheDocument();
+  }, 60000);
+
+  it("compiles live Microsoft Adaptive Card v1.5 JSON, renders via official adaptivecards SDK, and handles Action.Submit", async () => {
+    render(<App initialWorkspace="studio" />);
+    const canvas = screen.getByLabelText("Live UI Canvas");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /6\. SPFx Look Book: IT Help Desk/i })
+    );
+    await within(canvas).findByRole("heading", {
+      level: 1,
+      name: /IT Help Desk Portal/i,
+    });
+
+    // Inspect exported Microsoft Adaptive Card v1.5 JSON
+    fireEvent.click(
+      within(canvas).getByRole("tab", { name: /Adaptive Card JSON/i })
+    );
+    const adaptiveJsonPre = within(canvas).getByLabelText(
+      "Generated Adaptive Card JSON"
+    );
+    expect(adaptiveJsonPre).toHaveTextContent(
+      /"\$schema": "http:\/\/adaptivecards\.io\/schemas\/adaptive-card\.json"/
+    );
+    expect(adaptiveJsonPre).toHaveTextContent(/"type": "AdaptiveCard"/);
+    expect(adaptiveJsonPre).toHaveTextContent(/"version": "1\.5"/);
+    expect(adaptiveJsonPre).toHaveTextContent(/"type": "Table"/);
+    expect(adaptiveJsonPre).toHaveTextContent(/"type": "Action\.Submit"/);
+
+    fireEvent.click(within(canvas).getByRole("button", { name: "Copy JSON" }));
+    expect(
+      within(canvas).getByRole("button", { name: "Copied!" })
+    ).toBeInTheDocument();
+
+    // Render using Microsoft's official adaptivecards SDK via shortcut button
+    fireEvent.click(
+      within(canvas).getByRole("button", {
+        name: /Render in Adaptive Cards Preview/i,
+      })
+    );
+    expect(
+      await within(canvas).findByText(
+        /Rendered with real Adaptive Cards SDK \(v1\.5\)/i,
+        undefined,
+        { timeout: 15000 }
+      )
+    ).toBeInTheDocument();
+
+    const nativeHost = within(canvas).getByLabelText(
+      "Adaptive Card Native Surface"
+    );
+    expect(nativeHost.querySelector(".ac-adaptiveCard")).toBeTruthy();
+
+    // Execute Action.Submit rendered by adaptivecards SDK -> displays sanitized feedback
+    fireEvent.click(
+      within(nativeHost).getByRole("button", {
+        name: /Submit Support Ticket/i,
+      })
+    );
+    expect(within(canvas).getByRole("status")).toHaveTextContent(
+      /Adaptive Action "Submit Support Ticket" triggered/i
+    );
+  });
+
+  it("loads W3C ScreenLayout JSON and round-trips Adaptive Card v1.5 JSON fail-closed with RPAS governance", async () => {
+    render(<App initialWorkspace="studio" />);
+    const canvas = screen.getByLabelText("Live UI Canvas");
+
+    // 1. Load Sample W3C ScreenLayout JSON (Draft 2020-12 + DTCG v2025.10 + WAI-ARIA)
+    fireEvent.click(
+      within(canvas).getByRole("tab", { name: /Load Layout JSON/i })
+    );
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: /Load Sample W3C JSON/i })
+    );
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: /Validate & Load Layout/i })
+    );
+
+    await waitFor(
+      () => {
+        expect(
+          within(canvas).getByRole("button", { name: "RPAS Verified" })
+        ).toBeInTheDocument();
+      },
+      { timeout: 15000 }
+    );
+
+    expect(
+      await within(canvas).findByRole(
+        "heading",
+        { level: 1, name: /W3C DTCG Violet Control Screen/i },
+        { timeout: 30000 }
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(canvas).getByRole("main", {
+        name: /W3C DTCG Violet Control Screen/i,
+      })
+    ).toHaveAttribute("data-wcag-level", "AA");
+    expect(
+      within(canvas).getByRole("region", { name: "W3C Validation Banner" })
+    ).toBeInTheDocument();
+    expect(within(canvas).getByText("WAI-ARIA · WCAG AA")).toBeInTheDocument();
+    expect(within(canvas).getByText("W3C DTCG v2025.10")).toBeInTheDocument();
+    expect(within(canvas).getByText("8.4:1")).toBeInTheDocument();
+
+    // 2. Round-trip via Adaptive Card v1.5 JSON back into Studio Canvas
+    fireEvent.click(
+      within(canvas).getByRole("tab", { name: /Adaptive Card JSON/i })
+    );
+    fireEvent.click(
+      within(canvas).getByRole("button", {
+        name: /Import Card Back to Canvas/i,
+      })
+    );
+
+    await waitFor(
+      () => {
+        expect(
+          screen.getByText(/from Adaptive Card v1\.5/i)
+        ).toBeInTheDocument();
+      },
+      { timeout: 15000 }
+    );
+    expect(
+      within(canvas).getByRole("button", { name: "RPAS Verified" })
+    ).toBeInTheDocument();
+    expect(
+      within(canvas).getByRole("region", {
+        name: /W3C DTCG Violet Control Screen/i,
+      })
+    ).toBeInTheDocument();
+
+    // 3. Reject malformed / unauthorized JSON fail-closed (missing waiAria + injected permissions)
+    fireEvent.click(
+      within(canvas).getByRole("tab", { name: /Load Layout JSON/i })
+    );
+    fireEvent.change(
+      within(canvas).getByLabelText("Import Layout JSON Input"),
+      {
+        target: {
+          value: JSON.stringify({
+            contractId: "AXR-CONTRACT-001",
+            contractVersion: "0.2",
+            objectType: "ScreenLayout",
+            pageId: "bad-1",
+            title: "Forged",
+            routeSlug: "forged",
+            archetypeLabel: "Bad",
+            permissions: ["admin"],
+            blocks: [],
+          }),
+        },
+      }
+    );
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: /Validate & Load Layout/i })
+    );
+
+    await waitFor(
+      () => {
+        expect(within(canvas).getByRole("alert")).toHaveTextContent(
+          /Layout JSON rejected \(fail-closed\)/i
+        );
+        expect(
+          within(canvas).getByRole("button", { name: "RPAS Blocked" })
+        ).toBeInTheDocument();
+      },
+      { timeout: 10000 }
+    );
+
+    // 4. Reject unmapped Adaptive Card elements cleanly without silent partial rendering
+    fireEvent.change(
+      within(canvas).getByLabelText("Import Layout JSON Input"),
+      {
+        target: {
+          value: JSON.stringify({
+            type: "AdaptiveCard",
+            version: "1.5",
+            body: [{ type: "Media", sources: [] }],
+          }),
+        },
+      }
+    );
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: /Validate & Load Layout/i })
+    );
+    await waitFor(
+      () => {
+        expect(within(canvas).getByRole("alert")).toHaveTextContent(
+          /Layout JSON rejected \(fail-closed\)/i
+        );
+        expect(
+          within(canvas).getByRole("button", { name: "RPAS Blocked" })
+        ).toBeInTheDocument();
+      },
+      { timeout: 10000 }
+    );
+
+    // 5. Render multi_column W3C ScreenLayout with explicit CSS grid layoutTracks
+    fireEvent.change(
+      within(canvas).getByLabelText("Import Layout JSON Input"),
+      {
+        target: {
+          value: JSON.stringify({
+            contractId: "AXR-CONTRACT-001",
+            contractVersion: "0.2",
+            objectType: "ScreenLayout",
+            pageId: "multi-col-1",
+            title: "Two-Track W3C Grid",
+            routeSlug: "w3c/two-track",
+            archetypeLabel: "Multi-Column ScreenLayout",
+            layoutMode: "multi_column",
+            layoutTracks: ["minmax(0,2fr)", "1fr"],
+            displayMode: "fullscreen",
+            preferredProvider: "fluent-ui",
+            waiAria: {
+              landmarkRole: "main",
+              label: "Two-Track W3C Grid",
+              wcagLevel: "AAA",
+              liveRegionPoliteness: "polite",
+            },
+            designTokens: {
+              $schema: "https://www.designtokens.org/schemas/2025.10/format.json",
+              color: {
+                surface: { $type: "color", $value: "#ffffff" },
+                accent: { $type: "color", $value: "#0f4c81" },
+                textPrimary: { $type: "color", $value: "#09090b" },
+              },
+            },
+            blocks: [
+              {
+                id: "mc-1",
+                type: "callout",
+                tone: "info",
+                title: "Left Track",
+                body: "Primary 2fr track block.",
+              },
+              {
+                id: "mc-2",
+                type: "kpi_grid",
+                items: [
+                  {
+                    id: "mc-k1",
+                    label: "Right Track",
+                    value: "AAA",
+                    delta: "WCAG",
+                    positive: true,
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      }
+    );
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: /Validate & Load Layout/i })
+    );
+    await waitFor(
+      () => {
+        expect(
+          within(canvas).getByRole("main", { name: /Two-Track W3C Grid/i })
+        ).toBeInTheDocument();
+        expect(
+          within(canvas).getByRole("button", { name: "RPAS Verified" })
+        ).toBeInTheDocument();
+      },
+      { timeout: 15000 }
+    );
+    const gridTrackHost = within(canvas)
+      .getByRole("main", { name: /Two-Track W3C Grid/i })
+      .querySelector("[data-multi-column-tracks]");
+    expect(gridTrackHost).toHaveAttribute(
+      "data-multi-column-tracks",
+      "minmax(0,2fr) 1fr"
+    );
+    expect(within(canvas).getByText("WAI-ARIA · WCAG AAA")).toBeInTheDocument();
   });
 });

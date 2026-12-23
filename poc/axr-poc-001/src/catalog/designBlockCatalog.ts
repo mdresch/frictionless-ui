@@ -17,6 +17,7 @@ export type DesignBlockType =
 export interface HeroBlock {
   id: string;
   type: "hero";
+  ariaLabel?: string;
   eyebrow?: string;
   headline: string;
   subheadline: string;
@@ -28,6 +29,7 @@ export interface HeroBlock {
 export interface KpiGridBlock {
   id: string;
   type: "kpi_grid";
+  ariaLabel?: string;
   title?: string;
   items: Array<{
     id: string;
@@ -41,6 +43,7 @@ export interface KpiGridBlock {
 export interface ChartBlock {
   id: string;
   type: "chart";
+  ariaLabel?: string;
   title: string;
   subtitle?: string;
   unitPrefix?: string;
@@ -50,6 +53,7 @@ export interface ChartBlock {
 export interface DataTableBlock {
   id: string;
   type: "data_table";
+  ariaLabel?: string;
   title: string;
   columns: string[];
   rows: Array<{
@@ -63,6 +67,7 @@ export interface DataTableBlock {
 export interface CardGridBlock {
   id: string;
   type: "card_grid";
+  ariaLabel?: string;
   title?: string;
   columns: 2 | 3;
   cards: Array<{
@@ -78,6 +83,7 @@ export interface CardGridBlock {
 export interface PricingTiersBlock {
   id: string;
   type: "pricing_tiers";
+  ariaLabel?: string;
   title: string;
   seatCount: number;
   annualBilling: boolean;
@@ -94,6 +100,7 @@ export interface PricingTiersBlock {
 export interface KanbanBlock {
   id: string;
   type: "kanban";
+  ariaLabel?: string;
   title: string;
   columns: Array<{
     id: string;
@@ -105,6 +112,7 @@ export interface KanbanBlock {
 export interface FormCardBlock {
   id: string;
   type: "form_card";
+  ariaLabel?: string;
   title: string;
   subtitle?: string;
   submitLabel: string;
@@ -121,6 +129,7 @@ export interface FormCardBlock {
 export interface ControlsBarBlock {
   id: string;
   type: "controls_bar";
+  ariaLabel?: string;
   title: string;
   sliderLabel: string;
   sliderMin: number;
@@ -135,6 +144,7 @@ export interface ControlsBarBlock {
 export interface ChecklistBlock {
   id: string;
   type: "checklist";
+  ariaLabel?: string;
   title: string;
   filter: "all" | "open" | "done";
   items: Array<{ id: string; text: string; tag: string; done: boolean }>;
@@ -143,6 +153,7 @@ export interface ChecklistBlock {
 export interface FaqBlock {
   id: string;
   type: "faq";
+  ariaLabel?: string;
   title: string;
   items: Array<{ id: string; question: string; answer: string }>;
 }
@@ -150,6 +161,7 @@ export interface FaqBlock {
 export interface CalloutBlock {
   id: string;
   type: "callout";
+  ariaLabel?: string;
   tone: "info" | "success" | "warning" | "error";
   title: string;
   body: string;
@@ -169,11 +181,23 @@ export type DesignBlock =
   | FaqBlock
   | CalloutBlock;
 
+export type CanvasLayoutMode =
+  | "single"
+  | "sharepoint_two_third"
+  | "multi_column";
+export type CanvasLayoutTracks =
+  | [string, string]
+  | [string, string, string]
+  | [string, string, string, string];
+export type CanvasDisplayMode = "fullscreen" | "inline" | "compact_320";
+
 export interface ComposedPageSpec {
   pageId: string;
   title: string;
   routeSlug: string;
   archetypeLabel: string;
+  layoutMode?: CanvasLayoutMode;
+  layoutTracks?: CanvasLayoutTracks;
   blocks: DesignBlock[];
 }
 
@@ -181,6 +205,7 @@ export interface DesignTurnOutcome {
   spec: ComposedPageSpec | null;
   suggestedProvider?: SupportedProviderId;
   darkSurface?: boolean;
+  displayMode?: CanvasDisplayMode;
   assistantReply: string;
   versionTitle: string;
   versionMeta: string;
@@ -687,6 +712,357 @@ function makeBlock(
   }
 }
 
+function buildLookBookPreset(
+  kind: "intranet" | "helpdesk" | "onboarding"
+): ComposedPageSpec {
+  const ts = Date.now();
+  if (kind === "intranet") {
+    return {
+      pageId: `page-spfx-intranet-${ts}`,
+      title: "Contoso Organization Home",
+      routeSlug: "sharepoint/intranet-home",
+      archetypeLabel: "SharePoint Look Book · Organization Home",
+      layoutMode: "sharepoint_two_third",
+      blocks: [
+        {
+          id: `blk-callout-lb-${ts}`,
+          type: "callout",
+          tone: "info",
+          title: "Global Application Customizer: Q4 All-Hands & Security Readiness",
+          body: "Leadership stream starts Thursday at 14:00 CET. Review updated Microsoft 365 Copilot sharing policies before the session.",
+        },
+        {
+          id: `blk-hero-lb-${ts}`,
+          type: "hero",
+          eyebrow: "SharePoint Look Book · Intranet Home",
+          headline: "Welcome to Contoso Digital Workplace",
+          subheadline:
+            "Unified company newsroom, department quick links, leadership updates, and shared enterprise resources designed for Microsoft 365.",
+          primaryCta: "Open Department Hub",
+          secondaryCta: "Browse Policy Library",
+          highlights: [
+            { label: "Site Scope", value: "Org-Wide Communication" },
+            { label: "Audience", value: "Global · EN / NL / DE" },
+            { label: "Reflow Target", value: "320px – Full Width" },
+          ],
+        },
+        {
+          id: `blk-cards-lb-${ts}`,
+          type: "card_grid",
+          title: "Department Hubs & Quick Links",
+          columns: 3,
+          cards: [
+            {
+              id: "hub-hr",
+              badge: "Quick Link",
+              title: "People & Benefits Hub",
+              description: "Leave requests, travel policies, and global holidays calendar.",
+              metric: "1,420 monthly visits",
+              footer: "HR Hub",
+            },
+            {
+              id: "hub-eng",
+              badge: "Architecture",
+              title: "Engineering & Platform Docs",
+              description: "RFCs, AXR governance contracts, and release runbooks.",
+              metric: "42 active ADRs",
+              footer: "Tech Hub",
+            },
+            {
+              id: "hub-brand",
+              badge: "Brand Central",
+              title: "Brand & Creative Assets",
+              description: "Approved Logos, Fluent UI tokens, and slide templates.",
+              metric: "v2026.4",
+              footer: "Comms",
+            },
+          ],
+        },
+        {
+          id: `blk-table-lb-${ts}`,
+          type: "data_table",
+          title: "Curated Company Resources",
+          columns: ["Document / Site", "Owner", "Audience", "Status"],
+          rows: [
+            {
+              id: "doc-1",
+              cells: ["M365 Copilot Acceptable Use", "InfoSec Team", "All Staff", "Published"],
+              status: "active",
+              statusLabel: "Published",
+            },
+            {
+              id: "doc-2",
+              cells: ["Q1 Hybrid Travel Guidelines", "People Ops", "EMEA & US", "Updated"],
+              status: "active",
+              statusLabel: "Updated",
+            },
+            {
+              id: "doc-3",
+              cells: ["Vendor Access Renewal Review", "Procurement", "Budget Owners", "Review"],
+              status: "pending",
+              statusLabel: "Due Soon",
+            },
+            {
+              id: "doc-4",
+              cells: ["Legacy Intranet Redirect List", "IT Comms", "Site Admins", "Action"],
+              status: "risk",
+              statusLabel: "Expiring",
+            },
+          ],
+        },
+        {
+          id: `blk-kpi-lb-${ts}`,
+          type: "kpi_grid",
+          title: "Compact Sidebar Telemetry (1/3 Col)",
+          items: [
+            {
+              id: "lb-k1",
+              label: "Monthly Active Readers",
+              value: "3,890",
+              delta: "+9.4%",
+              positive: true,
+            },
+            {
+              id: "lb-k2",
+              label: "Connected Hub Sites",
+              value: "18",
+              delta: "+2",
+              positive: true,
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (kind === "helpdesk") {
+    return {
+      pageId: `page-spfx-helpdesk-${ts}`,
+      title: "IT Help Desk Portal",
+      routeSlug: "sharepoint/it-help-desk",
+      archetypeLabel: "SharePoint Look Book · IT Help Desk",
+      layoutMode: "sharepoint_two_third",
+      blocks: [
+        {
+          id: `blk-callout-hd-${ts}`,
+          type: "callout",
+          tone: "success",
+          title: "Service Health: All Core M365 & VPN Services Operational",
+          body: "Scheduled EU-West VPN gateway maintenance completes Sunday 02:00–03:00 CET with zero downtime expected.",
+        },
+        {
+          id: `blk-kpi-hd-${ts}`,
+          type: "kpi_grid",
+          title: "Service Desk SLA Metrics",
+          items: [
+            { id: "hd-k1", label: "Open Incidents", value: "28", delta: "-6", positive: true },
+            { id: "hd-k2", label: "Median First Response", value: "11m", delta: "-18%", positive: true },
+            { id: "hd-k3", label: "Self-Service Resolved", value: "64%", delta: "+9%", positive: true },
+            { id: "hd-k4", label: "Priority Escalations", value: "2", delta: "Watch", positive: false },
+          ],
+        },
+        {
+          id: `blk-table-hd-${ts}`,
+          type: "data_table",
+          title: "Active Support Ticket Queue",
+          columns: ["Ticket", "Summary", "Assigned Queue", "Status"],
+          rows: [
+            {
+              id: "inc-1",
+              cells: ["INC-4102", "Entra MFA Passkey Enrollment", "Identity L1", "Active"],
+              status: "active",
+              statusLabel: "Resolved",
+            },
+            {
+              id: "inc-2",
+              cells: ["INC-4108", "VPN Split-Tunnel DNS Fix", "Network Ops", "In Progress"],
+              status: "pending",
+              statusLabel: "Assigned",
+            },
+            {
+              id: "inc-3",
+              cells: ["INC-4114", "M365 Copilot USL Provisioning", "License Desk", "Waiting"],
+              status: "pending",
+              statusLabel: "Pending",
+            },
+            {
+              id: "inc-4",
+              cells: ["INC-4119", "Expiring App Gateway TLS Cert", "SecOps", "Urgent"],
+              status: "risk",
+              statusLabel: "Escalated",
+            },
+          ],
+        },
+        {
+          id: `blk-form-hd-${ts}`,
+          type: "form_card",
+          title: "Report an IT Issue",
+          subtitle: "SPFx Form Customizer · Logged directly to Service Desk.",
+          submitLabel: "Submit Support Ticket",
+          fields: [
+            {
+              id: "hd_summary",
+              label: "Issue Summary",
+              kind: "text",
+              placeholder: "e.g., Unable to connect to EU-West VPN",
+              value: "",
+            },
+            {
+              id: "hd_cat",
+              label: "Support Category",
+              kind: "select",
+              options: [
+                "Access & M365 Copilot License",
+                "Network & VPN",
+                "Hardware & Workstation",
+                "Software Packaging",
+              ],
+              value: "Access & M365 Copilot License",
+            },
+            {
+              id: "hd_urgent",
+              label: "Flag as Blocking Production",
+              kind: "toggle",
+              value: "false",
+            },
+          ],
+        },
+        {
+          id: `blk-faq-hd-${ts}`,
+          type: "faq",
+          title: "IT Self-Service Knowledge Base",
+          items: [
+            {
+              id: "hd-f1",
+              question: "How do I request a Microsoft 365 Copilot add-on license?",
+              answer:
+                "Select 'Access & M365 Copilot License' in the ticket form; manager approval completes via automated Entra entitlement within 2 hours.",
+            },
+            {
+              id: "hd-f2",
+              question: "What is the workstation replacement SLA?",
+              answer:
+                "Priority hardware swaps ship same-day in Amsterdam/Munich/London hubs or within 48 hours for remote employees.",
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  return {
+    pageId: `page-spfx-onboard-${ts}`,
+    title: "New Hire Onboarding Hub",
+    routeSlug: "sharepoint/onboarding",
+    archetypeLabel: "SharePoint Look Book · Employee Onboarding",
+    layoutMode: "sharepoint_two_third",
+    blocks: [
+      {
+        id: `blk-hero-ob-${ts}`,
+        type: "hero",
+        eyebrow: "SharePoint Look Book · New Employee Onboarding",
+        headline: "Welcome Aboard — Your First 30 Days",
+        subheadline:
+          "Guided Day-1 workstation setup, onboarding buddy intros, security essentials, and department hubs in one SharePoint portal.",
+        primaryCta: "Message Your Buddy",
+        secondaryCta: "Download Starter Guide",
+        highlights: [
+          { label: "Onboarding Buddy", value: "Sara Kim" },
+          { label: "Target Checklists", value: "Week 1 Core" },
+          { label: "Office / Remote", value: "Hybrid · EU" },
+        ],
+      },
+      {
+        id: `blk-chk-ob-${ts}`,
+        type: "checklist",
+        title: "Day-1 to Week-2 Onboarding Tasks",
+        filter: "all",
+        items: [
+          {
+            id: "ob-1",
+            text: "Activate Entra ID passkey & laptop encryption",
+            tag: "IT Setup",
+            done: true,
+          },
+          {
+            id: "ob-2",
+            text: "Complete Privacy & Copilot Security essentials",
+            tag: "Compliance",
+            done: false,
+          },
+          {
+            id: "ob-3",
+            text: "Join 30-min team architecture walkthrough",
+            tag: "Engineering",
+            done: false,
+          },
+          {
+            id: "ob-4",
+            text: "Configure Git repo & local dev environment",
+            tag: "Workspace",
+            done: false,
+          },
+        ],
+      },
+      {
+        id: `blk-cards-ob-${ts}`,
+        type: "card_grid",
+        title: "Essential New-Hire Resources",
+        columns: 2,
+        cards: [
+          {
+            id: "ob-c1",
+            badge: "Peer Guide",
+            title: "Engineering Playbook",
+            description: "Coding conventions, PR review etiquette, and CI workflows.",
+            metric: "15 min read",
+          },
+          {
+            id: "ob-c2",
+            badge: "People Ops",
+            title: "Benefits & Hybrid Expense Guide",
+            description: "Home-office stipend, commuter card, and annual learning budget.",
+            metric: "€1,200/yr learning",
+          },
+        ],
+      },
+      {
+        id: `blk-form-ob-${ts}`,
+        type: "form_card",
+        title: "Customize Your Onboarding Plan",
+        subtitle: "1/3 Column Sidebar · Updates welcome coordinator.",
+        submitLabel: "Save Onboarding Plan",
+        fields: [
+          {
+            id: "ob_kit",
+            label: "Preferred Workstation Profile",
+            kind: "select",
+            options: [
+              "MacBook Pro 16 (Engineering)",
+              "Windows ThinkPad (Enterprise)",
+              "Compact Hybrid Travel Kit",
+            ],
+            value: "Windows ThinkPad (Enterprise)",
+          },
+          {
+            id: "ob_city",
+            label: "Primary Hub / Timezone",
+            kind: "text",
+            placeholder: "e.g., Amsterdam (CET)",
+            value: "Amsterdam (CET)",
+          },
+          {
+            id: "ob_session",
+            label: "Book Live Copilot Workspace Tour",
+            kind: "toggle",
+            value: "true",
+          },
+        ],
+      },
+    ],
+  };
+}
+
 function detectExplicitBlocks(prompt: string): DesignBlockType[] {
   const blocks: DesignBlockType[] = [];
   if (/\bhero\b|\blanding\b|\bheader\b|\btagline\b/i.test(prompt)) {
@@ -757,8 +1133,17 @@ export function interpretDesignStudioTurn(
 
   let suggestedProvider: SupportedProviderId | undefined;
   let darkSurface: boolean | undefined;
+  let displayMode: CanvasDisplayMode | undefined;
   if (/\bshadcn\b/i.test(prompt)) {
     suggestedProvider = "shadcn-ui";
+  } else if (/\badaptive\s*cards?\b/i.test(prompt)) {
+    suggestedProvider = "adaptive-cards";
+  } else if (/\bcarbon\b|\bibm\b/i.test(prompt)) {
+    suggestedProvider = "carbon";
+  } else if (/\bheadless\b/i.test(prompt)) {
+    suggestedProvider = "headless-ui";
+  } else if (/\bheroui\b|\bnextui\b/i.test(prompt)) {
+    suggestedProvider = "heroui";
   } else if (/\bantd\b|\bant\s*design\b/i.test(prompt)) {
     suggestedProvider = "antd";
   } else if (/\bmantine\b/i.test(prompt)) {
@@ -779,17 +1164,26 @@ export function interpretDesignStudioTurn(
   } else if (/\blight\b/i.test(prompt)) {
     darkSurface = false;
   }
+  if (/\binline\b/i.test(prompt)) {
+    displayMode = "inline";
+  } else if (/\b320\s*px\b|\bcompact\s+column\b|\b1\/3\s*col|\bnarrow\s+reflow\b/i.test(prompt)) {
+    displayMode = "compact_320";
+  } else if (/\bfull\s*screen\b/i.test(prompt)) {
+    displayMode = "fullscreen";
+  }
 
   const topic = extractDomainTopic(prompt);
   const explicit = detectExplicitBlocks(prompt);
 
-  // Check if user is iterating/refining existing page ("add X", "remove Y", "also include...", theme switch)
+  // Check if user is iterating/refining existing page ("add X", "remove Y", "also include...", theme/display switch)
   const isAddVerb = /^\s*(add|include|also|append|with|put)\b/i.test(prompt);
   const isRemoveVerb = /^\s*(remove|drop|hide|delete|without)\b/i.test(prompt);
   const isPureThemeEdit =
     currentSpec !== null &&
     explicit.length === 0 &&
-    (suggestedProvider !== undefined || darkSurface !== undefined);
+    (suggestedProvider !== undefined ||
+      darkSurface !== undefined ||
+      displayMode !== undefined);
 
   if (currentSpec && (isAddVerb || isRemoveVerb || isPureThemeEdit)) {
     let nextBlocks = [...currentSpec.blocks];
@@ -812,9 +1206,56 @@ export function interpretDesignStudioTurn(
       spec: updated,
       suggestedProvider,
       darkSurface,
+      displayMode,
       assistantReply: `Updated "${updated.title}" cleanly (${updated.blocks.length} active blocks) while preserving your governance boundary.`,
       versionTitle: `Updated ${updated.title}`,
       versionMeta: `${updated.blocks.map((b) => b.type).join(", ")}`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  // SharePoint Look Book presets take priority when matching domain templates
+  if (
+    /\bintranet\b|\borganization\s+home\b|\bcompany\s+home\b/i.test(prompt) ||
+    (/\blook\s*book\b/i.test(prompt) && !/\bhelp\s*desk\b|\bonboard/i.test(prompt))
+  ) {
+    const spec = buildLookBookPreset("intranet");
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) using a responsive 2/3 + 1/3 SharePoint section layout (${spec.blocks.length} blocks), backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Look Book`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (/\bhelp\s*desk\b|\bit\s+support\b|\bticket\b|\bincident\b|\bservice\s+desk\b/i.test(prompt)) {
+    const spec = buildLookBookPreset("helpdesk");
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with ticket queue, SLA KPIs, incident intake form, and self-service FAQ, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Look Book`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (/\bonboard|\bnew\s+hire\b|\bnew\s+employee\b|\bday[- ]?1\b/i.test(prompt)) {
+    const spec = buildLookBookPreset("onboarding");
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with welcome hero, Day-1 checklist, team resources, and setup form, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Look Book`,
       rejectedUnsafe: false,
     };
   }
@@ -890,6 +1331,7 @@ export function interpretDesignStudioTurn(
     spec,
     suggestedProvider,
     darkSurface,
+    displayMode,
     assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) using ${blocks.length} schema-validated blocks (${blocks.map((b) => b.type).join(", ")}), backed silently by AXR + RPAS.`,
     versionTitle: spec.title,
     versionMeta: `${blocks.length} blocks · ${spec.archetypeLabel}`,

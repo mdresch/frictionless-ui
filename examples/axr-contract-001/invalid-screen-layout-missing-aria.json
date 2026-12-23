@@ -1,0 +1,27 @@
+{
+  "contractId": "AXR-CONTRACT-001",
+  "contractVersion": "0.2",
+  "objectType": "ScreenLayout",
+  "pageId": "layout-invalid-missing-aria",
+  "title": "Unauthorized Unaccessible Layout",
+  "routeSlug": "invalid/missing-aria",
+  "archetypeLabel": "Invalid Screen Layout",
+  "accessToken": "forged-secret-token",
+  "designTokens": {
+    "$schema": "https://www.designtokens.org/schemas/2025.10/format.json",
+    "color": {
+      "surface": { "$type": "color", "$value": "#ffffff" },
+      "accent": { "$type": "color", "$value": "#0f4c81" },
+      "textPrimary": { "$type": "color", "$value": "#0f172a" }
+    }
+  },
+  "blocks": [
+    {
+      "id": "bad-callout-1",
+      "type": "callout",
+      "tone": "info",
+      "title": "Should Fail Closed",
+      "body": "Missing required waiAria metadata and includes unauthorized extra key."
+    }
+  ]
+}

@@ -31,6 +31,10 @@ SCHEMA_MAP: dict[tuple[str, str], Path] = {
     / "schemas"
     / "axr-contract-001"
     / "outcome-evidence.schema.json",
+    ("axr-contract-001", "ScreenLayout"): ROOT
+    / "schemas"
+    / "axr-contract-001"
+    / "screen-layout.schema.json",
     ("axr-contract-002", "ContinuityHandoff"): ROOT
     / "schemas"
     / "axr-contract-002"
@@ -49,6 +53,26 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)\)")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+UNSAFE_LAYOUT_STR_RE = re.compile(
+    r"<script\b|javascript:|on\w+\s*=|document\.cookie",
+    re.IGNORECASE,
+)
+
+
+def _find_unsafe_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if UNSAFE_LAYOUT_STR_RE.search(value) else []
+    if isinstance(value, list):
+        hits: list[str] = []
+        for item in value:
+            hits.extend(_find_unsafe_strings(item))
+        return hits
+    if isinstance(value, dict):
+        hits = []
+        for val in value.values():
+            hits.extend(_find_unsafe_strings(val))
+        return hits
+    return []
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -145,6 +169,30 @@ def check_semantic_invariants(object_type: str, payload: dict[str, Any]) -> list
             errors.append(
                 "preservedIntent.actionClass must match scopeTransition.targetActionClass"
             )
+
+    elif object_type == "ScreenLayout":
+        if _find_unsafe_strings(payload):
+            errors.append("ScreenLayout contains unsafe script or inline handler markup")
+        if payload.get("layoutMode") == "multi_column":
+            tracks = payload.get("layoutTracks")
+            if not isinstance(tracks, list) or len(tracks) < 2:
+                errors.append(
+                    "ScreenLayout layoutMode='multi_column' requires at least 2 layoutTracks"
+                )
+        for idx, block in enumerate(payload.get("blocks", [])):
+            btype = block.get("type")
+            if btype == "data_table":
+                col_count = len(block.get("columns", []))
+                for row_idx, row in enumerate(block.get("rows", [])):
+                    if len(row.get("cells", [])) != col_count:
+                        errors.append(
+                            f"blocks[{idx}].rows[{row_idx}].cells length must match columns length ({col_count})"
+                        )
+            elif btype == "controls_bar":
+                if block["sliderMax"] <= block["sliderMin"]:
+                    errors.append(
+                        f"blocks[{idx}] sliderMax must be greater than sliderMin"
+                    )
 
     return errors
 

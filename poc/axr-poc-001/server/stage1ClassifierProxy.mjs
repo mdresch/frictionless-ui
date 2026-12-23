@@ -279,6 +279,53 @@ export async function classifyWithGemini(options) {
   return parseContractJson(textPart);
 }
 
+function wrapW3cScreenLayout(rawSpec) {
+  return {
+    $schema:
+      "https://fui.architecture/schemas/axr-contract-001/v0.2/screen-layout.schema.json",
+    contractId: "AXR-CONTRACT-001",
+    contractVersion: "0.2",
+    objectType: "ScreenLayout",
+    pageId: rawSpec.pageId,
+    title: rawSpec.title,
+    routeSlug: rawSpec.routeSlug,
+    archetypeLabel: rawSpec.archetypeLabel,
+    ...(rawSpec.layoutMode ? { layoutMode: rawSpec.layoutMode } : {}),
+    ...(Array.isArray(rawSpec.layoutTracks)
+      ? { layoutTracks: rawSpec.layoutTracks }
+      : {}),
+    ...(rawSpec.displayMode ? { displayMode: rawSpec.displayMode } : {}),
+    ...(rawSpec.preferredProvider
+      ? { preferredProvider: rawSpec.preferredProvider }
+      : {}),
+    ...(typeof rawSpec.darkSurface === "boolean"
+      ? { darkSurface: rawSpec.darkSurface }
+      : {}),
+    waiAria:
+      rawSpec.waiAria ?? {
+        landmarkRole:
+          rawSpec.layoutMode === "sharepoint_two_third" ? "region" : "main",
+        label: rawSpec.title,
+        description: `${rawSpec.archetypeLabel} remote design proxy surface`,
+        wcagLevel: "AA",
+        headingLevel: 1,
+        liveRegionPoliteness: "polite",
+      },
+    designTokens:
+      rawSpec.designTokens ?? {
+        $schema: "https://www.designtokens.org/schemas/2025.10/format.json",
+        color: {
+          surface: { $type: "color", $value: "#ffffff" },
+          subtle: { $type: "color", $value: "#f8fafc" },
+          border: { $type: "color", $value: "#e4e4e7" },
+          accent: { $type: "color", $value: "#0f4c81" },
+          textPrimary: { $type: "color", $value: "#09090b" },
+        },
+      },
+    blocks: rawSpec.blocks,
+  };
+}
+
 export function composeDesignWithFixture(requestBody) {
   const prompt = String(requestBody?.rawPrompt ?? "").trim();
   if (
@@ -321,7 +368,7 @@ export function composeDesignWithFixture(requestBody) {
         body: "Updated via /v1/design/compose under AXR + RPAS guardrails.",
       });
     }
-    const updated = { ...currentSpec, blocks: nextBlocks };
+    const updated = wrapW3cScreenLayout({ ...currentSpec, blocks: nextBlocks });
     return {
       spec: updated,
       assistantReply: `Updated "${updated.title}" via /v1/design/compose (${updated.blocks.length} blocks).`,
@@ -330,10 +377,48 @@ export function composeDesignWithFixture(requestBody) {
 
   const isKanban = /\bkanban\b|\bsprint\b|\bboard\b/i.test(prompt);
   const isLanding = /\blanding\b|\bhero\b|\bmarketing\b/i.test(prompt);
+  const isLookBookHelpDesk = /\bhelp\s*desk\b|\bticket\b|\bincident\b/i.test(prompt);
+
+  if (isLookBookHelpDesk) {
+    return {
+      spec: wrapW3cScreenLayout({
+        pageId: `page-proxy-${Date.now()}`,
+        title: "Proxy IT Help Desk",
+        routeSlug: "sharepoint/it-help-desk",
+        archetypeLabel: "SharePoint Look Book · IT Help Desk",
+        layoutMode: "sharepoint_two_third",
+        blocks: [
+          {
+            id: "blk-callout-proxy-1",
+            type: "callout",
+            tone: "success",
+            title: "Service Health: Operational",
+            body: "All SharePoint and Copilot services operational via /v1/design/compose.",
+          },
+          {
+            id: "blk-form-proxy-1",
+            type: "form_card",
+            title: "Report an IT Issue",
+            submitLabel: "Submit Support Ticket",
+            fields: [
+              {
+                id: "hd_summary",
+                label: "Issue Summary",
+                kind: "text",
+                placeholder: "Describe issue...",
+                value: "",
+              },
+            ],
+          },
+        ],
+      }),
+      assistantReply: "Generated SharePoint Look Book IT Help Desk via /v1/design/compose.",
+    };
+  }
 
   if (isKanban) {
     return {
-      spec: {
+      spec: wrapW3cScreenLayout({
         pageId: `page-proxy-${Date.now()}`,
         title: "Proxy Sprint Workflow Board",
         routeSlug: "app/kanban",
@@ -358,14 +443,14 @@ export function composeDesignWithFixture(requestBody) {
             ],
           },
         ],
-      },
+      }),
       assistantReply: "Generated Sprint Workflow Board via /v1/design/compose.",
     };
   }
 
   if (isLanding) {
     return {
-      spec: {
+      spec: wrapW3cScreenLayout({
         pageId: `page-proxy-${Date.now()}`,
         title: "Proxy SaaS Product Landing",
         routeSlug: "landing/saas",
@@ -393,13 +478,13 @@ export function composeDesignWithFixture(requestBody) {
             ],
           },
         ],
-      },
+      }),
       assistantReply: "Generated SaaS Product Landing via /v1/design/compose.",
     };
   }
 
   return {
-    spec: {
+    spec: wrapW3cScreenLayout({
       pageId: `page-proxy-${Date.now()}`,
       title: "Proxy SaaS Analytics Dashboard",
       routeSlug: "dashboard/analytics",
@@ -438,7 +523,7 @@ export function composeDesignWithFixture(requestBody) {
           ],
         },
       ],
-    },
+    }),
     assistantReply: "Generated SaaS Analytics Dashboard via /v1/design/compose.",
   };
 }

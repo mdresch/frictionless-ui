@@ -1,6 +1,7 @@
 import React, { Component, Suspense, lazy, useState } from "react";
 import type {
   CalloutBlock,
+  CanvasDisplayMode,
   CardGridBlock,
   ChartBlock,
   ChecklistBlock,
@@ -17,6 +18,11 @@ import type {
 } from "../catalog/designBlockCatalog";
 import type { SupportedProviderId } from "../catalog/providerManifests";
 import {
+  applyW3cTokenOverrides,
+  type W3cTokenOverrides,
+} from "../catalog/screenLayoutLoader";
+import type { WaiAriaMetadata } from "../generated/contracts";
+import {
   resolveStudioPalette,
   useStudioKit,
   type StudioPaletteTokens,
@@ -32,11 +38,22 @@ const LazyChakraStudioKit = lazy(() => import("./studio/kits/ChakraStudioKit"));
 const LazyReactAriaStudioKit = lazy(
   () => import("./studio/kits/ReactAriaStudioKit")
 );
+const LazyCarbonStudioKit = lazy(() => import("./studio/kits/CarbonStudioKit"));
+const LazyHeadlessStudioKit = lazy(
+  () => import("./studio/kits/HeadlessStudioKit")
+);
+const LazyHeroUiStudioKit = lazy(() => import("./studio/kits/HeroUiStudioKit"));
+const LazyAdaptiveCardsStudioKit = lazy(
+  () => import("./studio/kits/AdaptiveCardsStudioKit")
+);
 
 export interface DesignBlockRendererProps {
   spec: ComposedPageSpec;
   providerId: SupportedProviderId;
   darkSurface: boolean;
+  displayMode?: CanvasDisplayMode;
+  waiAria?: WaiAriaMetadata | null;
+  tokenOverrides?: W3cTokenOverrides | null;
   onUpdateBlock: (
     blockId: string,
     updater: (block: DesignBlock) => DesignBlock
@@ -1017,41 +1034,58 @@ const CalloutView: React.FC<{
 const StudioBlocksBody: React.FC<{
   spec: ComposedPageSpec;
   palette: StudioPaletteTokens;
+  displayMode: CanvasDisplayMode;
+  waiAria?: WaiAriaMetadata | null;
+  tokenOverrides?: W3cTokenOverrides | null;
   onUpdateBlock: DesignBlockRendererProps["onUpdateBlock"];
-}> = ({ spec, palette, onUpdateBlock }) => {
+}> = ({
+  spec,
+  palette,
+  displayMode,
+  waiAria,
+  tokenOverrides,
+  onUpdateBlock,
+}) => {
   const kit = useStudioKit();
   const controls = spec.blocks.find(
     (b): b is ControlsBarBlock => b.type === "controls_bar"
   );
 
-  return (
-    <div style={{ display: "grid", gap: 18, maxWidth: 920, margin: "0 auto" }}>
-      <header
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 10,
-          paddingBottom: 12,
-          borderBottom: `1px solid ${palette.border}`,
-        }}
-      >
-        <div style={{ display: "grid", gap: 4 }}>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: palette.textPrimary }}>
-            {spec.title}
-          </h1>
-          <span style={{ fontSize: 12, color: palette.textMuted }}>
-            {`${spec.archetypeLabel} · Rendered with real ${kit.label}`}
-          </span>
-        </div>
-        <kit.Badge tone="accent" palette={palette}>
-          {`${spec.blocks.length} Composed Blocks`}
-        </kit.Badge>
-      </header>
+  const isInline = displayMode === "inline";
+  const isCompact320 = displayMode === "compact_320";
+  const useTwoThirdGrid =
+    displayMode === "fullscreen" && spec.layoutMode === "sharepoint_two_third";
 
-      {spec.blocks.map((block) => {
-        switch (block.type) {
+  const topBlocks: DesignBlock[] = [];
+  const mainBlocks: DesignBlock[] = [];
+  const sidebarBlocks: DesignBlock[] = [];
+
+  if (useTwoThirdGrid) {
+    let pastTopBand = false;
+    for (const blk of spec.blocks) {
+      if (!pastTopBand && (blk.type === "callout" || blk.type === "hero")) {
+        topBlocks.push(blk);
+        continue;
+      }
+      pastTopBand = true;
+      if (blk.type === "kpi_grid" || blk.type === "form_card" || blk.type === "faq") {
+        sidebarBlocks.push(blk);
+      } else {
+        mainBlocks.push(blk);
+      }
+    }
+  }
+
+  const showTwoColumn =
+    useTwoThirdGrid && mainBlocks.length > 0 && sidebarBlocks.length > 0;
+  const useMultiColumnTracks =
+    displayMode === "fullscreen" &&
+    spec.layoutMode === "multi_column" &&
+    Array.isArray(spec.layoutTracks) &&
+    spec.layoutTracks.length >= 2;
+
+  const renderSingleBlock = (block: DesignBlock): React.ReactNode => {
+    switch (block.type) {
           case "hero":
             return <HeroView key={block.id} block={block} palette={palette} />;
           case "kpi_grid":
@@ -1140,8 +1174,154 @@ const StudioBlocksBody: React.FC<{
             return <FaqView key={block.id} block={block} palette={palette} />;
           case "callout":
             return <CalloutView key={block.id} block={block} palette={palette} />;
-        }
-      })}
+    }
+  };
+
+  const renderAnnotatedBlock = (block: DesignBlock): React.ReactNode => {
+    const rendered = renderSingleBlock(block);
+    if (!block.ariaLabel) {
+      return rendered;
+    }
+    return (
+      <div
+        key={`${block.id}-aria`}
+        role="region"
+        aria-label={block.ariaLabel}
+        style={{ display: "grid" }}
+      >
+        {rendered}
+      </div>
+    );
+  };
+
+  const HeadingTag =
+    waiAria?.headingLevel === 2
+      ? "h2"
+      : waiAria?.headingLevel === 3
+        ? "h3"
+        : "h1";
+
+  return (
+    <div
+      role={waiAria?.landmarkRole}
+      aria-label={waiAria?.label ?? spec.title}
+      aria-live={waiAria?.liveRegionPoliteness}
+      data-wcag-level={waiAria?.wcagLevel}
+      data-w3c-tokens={tokenOverrides ? "active" : undefined}
+      data-canvas-display-mode={displayMode}
+      data-layout-mode={spec.layoutMode ?? "single"}
+      style={{
+        display: "grid",
+        gap: tokenOverrides?.gap ?? (isCompact320 ? 12 : 18),
+        maxWidth:
+          isCompact320 || isInline
+            ? isCompact320
+              ? 320
+              : 440
+            : tokenOverrides?.maxWidth ?? 940,
+        margin: "0 auto",
+        padding: isCompact320 ? 10 : isInline ? 14 : 0,
+        borderRadius:
+          tokenOverrides?.radius ?? (isCompact320 ? 10 : isInline ? 14 : 0),
+        border: isCompact320
+          ? `1.5px dashed ${palette.accent}`
+          : isInline
+            ? `1px solid ${palette.border}`
+            : "none",
+        boxShadow: isInline ? "0 10px 28px rgba(9, 9, 11, 0.1)" : "none",
+      }}
+    >
+      <header
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10,
+          paddingBottom: 12,
+          borderBottom: `1px solid ${palette.border}`,
+        }}
+      >
+        <div style={{ display: "grid", gap: 4 }}>
+          <HeadingTag
+            style={{
+              margin: 0,
+              fontSize: isCompact320 ? 17 : 20,
+              fontWeight: 700,
+              color: palette.textPrimary,
+            }}
+          >
+            {spec.title}
+          </HeadingTag>
+          <span style={{ fontSize: 12, color: palette.textMuted }}>
+            {`${spec.archetypeLabel} · Rendered with real ${kit.label}`}
+          </span>
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          {waiAria && (
+            <kit.Badge tone="success" palette={palette}>
+              {`WAI-ARIA · WCAG ${waiAria.wcagLevel}`}
+            </kit.Badge>
+          )}
+          {tokenOverrides && (
+            <kit.Badge tone="neutral" palette={palette}>
+              W3C DTCG v2025.10
+            </kit.Badge>
+          )}
+          {isInline && (
+            <kit.Badge tone="neutral" palette={palette}>
+              Copilot UX · Inline (440px)
+            </kit.Badge>
+          )}
+          {isCompact320 && (
+            <kit.Badge tone="warning" palette={palette}>
+              SPFx 1/3 Column · 320px Reflow
+            </kit.Badge>
+          )}
+          <kit.Badge tone="accent" palette={palette}>
+            {`${spec.blocks.length} Composed Blocks`}
+          </kit.Badge>
+        </div>
+      </header>
+
+      {showTwoColumn ? (
+        <>
+          {topBlocks.map(renderAnnotatedBlock)}
+          <div
+            data-spfx-sections="two-third-one-third"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0, 2fr) minmax(250px, 1fr)",
+              gap: 18,
+              alignItems: "start",
+            }}
+          >
+            <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
+              {mainBlocks.map(renderAnnotatedBlock)}
+            </div>
+            <aside
+              aria-label="1/3 Column Sidebar"
+              style={{ display: "grid", gap: 14, minWidth: 0 }}
+            >
+              {sidebarBlocks.map(renderAnnotatedBlock)}
+            </aside>
+          </div>
+        </>
+      ) : useMultiColumnTracks ? (
+        <div
+          data-multi-column-tracks={spec.layoutTracks!.join(" ")}
+          style={{
+            display: "grid",
+            gridTemplateColumns: spec.layoutTracks!.join(" "),
+            gap: tokenOverrides?.gap ?? 18,
+            alignItems: "start",
+          }}
+        >
+          {spec.blocks.map(renderAnnotatedBlock)}
+        </div>
+      ) : (
+        spec.blocks.map(renderAnnotatedBlock)
+      )}
     </div>
   );
 };
@@ -1188,11 +1368,24 @@ export const DesignBlockRenderer: React.FC<DesignBlockRendererProps> = ({
   spec,
   providerId,
   darkSurface,
+  displayMode = "fullscreen",
+  waiAria,
+  tokenOverrides,
   onUpdateBlock,
 }) => {
-  const palette = resolveStudioPalette(providerId, darkSurface);
+  const palette = applyW3cTokenOverrides(
+    resolveStudioPalette(providerId, darkSurface),
+    tokenOverrides
+  );
   const body = (
-    <StudioBlocksBody spec={spec} palette={palette} onUpdateBlock={onUpdateBlock} />
+    <StudioBlocksBody
+      spec={spec}
+      palette={palette}
+      displayMode={displayMode}
+      waiAria={waiAria}
+      tokenOverrides={tokenOverrides}
+      onUpdateBlock={onUpdateBlock}
+    />
   );
 
   const renderWithKit = () => {
@@ -1244,6 +1437,35 @@ export const DesignBlockRenderer: React.FC<DesignBlockRendererProps> = ({
           <LazyReactAriaStudioKit darkSurface={darkSurface} palette={palette}>
             {body}
           </LazyReactAriaStudioKit>
+        );
+      case "carbon":
+        return (
+          <LazyCarbonStudioKit darkSurface={darkSurface} palette={palette}>
+            {body}
+          </LazyCarbonStudioKit>
+        );
+      case "headless-ui":
+        return (
+          <LazyHeadlessStudioKit darkSurface={darkSurface} palette={palette}>
+            {body}
+          </LazyHeadlessStudioKit>
+        );
+      case "heroui":
+        return (
+          <LazyHeroUiStudioKit darkSurface={darkSurface} palette={palette}>
+            {body}
+          </LazyHeroUiStudioKit>
+        );
+      case "adaptive-cards":
+        return (
+          <LazyAdaptiveCardsStudioKit
+            spec={spec}
+            darkSurface={darkSurface}
+            displayMode={displayMode}
+            palette={palette}
+            waiAria={waiAria}
+            tokenOverrides={tokenOverrides}
+          />
         );
     }
   };

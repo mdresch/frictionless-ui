@@ -10,6 +10,13 @@ export type {
 } from "./experience-instance";
 export type { AuthorizationDecision } from "./authorization-decision";
 export type { OutcomeEvidence } from "./outcome-evidence";
+export type {
+  ScreenLayout,
+  WaiAriaMetadata,
+  W3CDtcgDesignTokens,
+  DtcgColorToken,
+  DtcgDimensionToken,
+} from "./screen-layout";
 export type { ContinuityHandoff, ProviderEndpoint } from "./continuity-handoff";
 
 import type { ExperienceInstance } from "./experience-instance";

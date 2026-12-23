@@ -14,13 +14,18 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:external": "node scripts/test-external-stores.mjs",
+    "build:heroui-css": "tailwindcss -c tailwind.config.cjs -i src/components/studio/kits/heroui.css -o src/components/studio/kits/heroui.generated.css --minify",
     "build": "vite build"
   },
   "dependencies": {
+    "@carbon/react": "^1.123.0",
     "@chakra-ui/react": "^2.10.10",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
     "@fluentui/react-components": "^9.56.0",
+    "@headlessui/react": "^2.2.10",
+    "@heroui/react": "^2.8.10",
+    "@heroui/theme": "^2.4.17",
     "@mantine/core": "^7.17.8",
     "@mantine/hooks": "^7.17.8",
     "@mui/material": "^6.4.0",
@@ -29,13 +34,15 @@
     "@radix-ui/react-dialog": "^1.1.4",
     "@radix-ui/react-slider": "^1.7.1",
     "@radix-ui/react-switch": "^1.4.6",
+    "adaptivecards": "^3.0.6",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
     "antd": "^5.29.3",
     "framer-motion": "^11.18.2",
     "react": "^18.3.1",
     "react-aria-components": "^1.23.0",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "react-is": "^18.3.1"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",
@@ -45,6 +52,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^26.0.0",
     "json-schema-to-typescript": "^15.0.4",
+    "tailwindcss": "^3.4.19",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.5"

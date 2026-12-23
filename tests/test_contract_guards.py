@@ -35,8 +35,17 @@ class ContractGuardTests(unittest.TestCase):
             "schemas/axr-contract-002/continuity-handoff.schema.json"
         )
         cls.handoff_validator = Draft202012Validator(cls.handoff_schema)
-        cls.handoff_base = load_json(
+        handoff = load_json(
             "examples/axr-contract-002/valid-continuity-handoff-radix-to-fluent.json"
+        )
+        cls.handoff_base = handoff
+
+        cls.screen_schema = load_json(
+            "schemas/axr-contract-001/screen-layout.schema.json"
+        )
+        cls.screen_validator = Draft202012Validator(cls.screen_schema)
+        cls.screen_base = load_json(
+            "examples/axr-contract-001/valid-screen-layout-w3c.json"
         )
 
     def test_benign_ui_keys_do_not_trigger_false_positives(self) -> None:
@@ -174,6 +183,36 @@ class ContractGuardTests(unittest.TestCase):
         }
         self.assertTrue(
             validate_repo.check_semantic_invariants("ContinuityHandoff", bad_scope)
+        )
+
+    def test_screen_layout_w3c_and_fail_closed_guards(self) -> None:
+        self.assertEqual(list(self.screen_validator.iter_errors(self.screen_base)), [])
+        self.assertEqual(
+            validate_repo.check_semantic_invariants("ScreenLayout", self.screen_base),
+            [],
+        )
+
+        # Reject missing WAI-ARIA metadata
+        no_aria = copy.deepcopy(self.screen_base)
+        del no_aria["waiAria"]
+        self.assertTrue(list(self.screen_validator.iter_errors(no_aria)))
+
+        # Reject authority injection
+        bad_auth = copy.deepcopy(self.screen_base)
+        bad_auth["permissions"] = ["admin"]
+        self.assertTrue(list(self.screen_validator.iter_errors(bad_auth)))
+
+        # Reject mismatched table columns vs cells and inline script markup
+        bad_table = copy.deepcopy(self.screen_base)
+        bad_table["blocks"][1]["rows"][0]["cells"] = ["only-one-cell"]
+        self.assertTrue(
+            validate_repo.check_semantic_invariants("ScreenLayout", bad_table)
+        )
+
+        bad_xss = copy.deepcopy(self.screen_base)
+        bad_xss["title"] = "<script>alert(1)</script>"
+        self.assertTrue(
+            validate_repo.check_semantic_invariants("ScreenLayout", bad_xss)
         )
 
 

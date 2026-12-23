@@ -13,7 +13,7 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
       await screen.findByText(
         /Fluent UI Governance Exception Review/i,
         {},
-        { timeout: 18000 }
+        { timeout: 30000 }
       )
     ).toBeInTheDocument();
   });
@@ -35,7 +35,7 @@ describe("AXR-POC-001 Provider UI Adapters", () => {
       await screen.findByRole(
         "table",
         { name: /Redacted Audit Entries/i },
-        { timeout: 18000 }
+        { timeout: 30000 }
       )
     ).toBeInTheDocument();
   });

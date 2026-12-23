@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { compileSpecToAdaptiveCard } from "../catalog/adaptiveCardCompiler";
 import {
   interpretDesignStudioTurn,
+  type CanvasDisplayMode,
   type ComposedPageSpec,
   type DesignBlock,
   type DesignBlockType,
@@ -9,7 +11,13 @@ import {
   STUDIO_PROVIDERS,
   type SupportedProviderId,
 } from "../catalog/providerManifests";
-import type { ContinuityHandoff } from "../generated/contracts";
+import {
+  composedSpecToW3cScreenLayout,
+  loadScreenLayoutFromJson,
+  loadScreenLayoutFromParsed,
+  type W3cTokenOverrides,
+} from "../catalog/screenLayoutLoader";
+import type { ContinuityHandoff, WaiAriaMetadata } from "../generated/contracts";
 import {
   runStudioGovernanceCheck,
   type StudioGovernanceRecord,
@@ -26,6 +34,8 @@ interface ChatMessage {
   versionTitle?: string;
   versionMeta?: string;
   versionSpec?: ComposedPageSpec | null;
+  versionWaiAria?: WaiAriaMetadata | null;
+  versionTokenOverrides?: W3cTokenOverrides | null;
   blocked?: boolean;
 }
 
@@ -57,6 +67,24 @@ const QUICK_STARTERS = [
     prompt:
       "Compare 3 team offsites (Utrecht, Lisbon, Munich) with budget slider and Direct Rail filter",
   },
+  {
+    id: "starter-intranet",
+    label: "5. SPFx Look Book: Intranet Home",
+    prompt:
+      "Create a SharePoint Look Book Intranet Organization Home portal with announcement banner, hero, department quick links, and document table",
+  },
+  {
+    id: "starter-helpdesk",
+    label: "6. SPFx Look Book: IT Help Desk",
+    prompt:
+      "Build a SharePoint Look Book IT Help Desk portal with ticket queue table, SLA metrics, incident form, and FAQ",
+  },
+  {
+    id: "starter-onboarding",
+    label: "7. SPFx Look Book: Employee Onboarding",
+    prompt:
+      "Create a SharePoint Look Book Employee Onboarding hub with welcome hero, Day-1 checklist, buddy resources, and setup form",
+  },
 ] as const;
 
 const STUDIO_BLOCK_CATALOG: Array<{ type: DesignBlockType; label: string }> = [
@@ -77,27 +105,6 @@ const STUDIO_BLOCK_CATALOG: Array<{ type: DesignBlockType; label: string }> = [
 const UNSAFE_PROXY_CONTENT_RE =
   /<script\b|javascript:|on\w+\s*=|document\.cookie/i;
 
-function isValidComposedPageSpec(candidate: unknown): candidate is ComposedPageSpec {
-  if (!candidate || typeof candidate !== "object") {
-    return false;
-  }
-  const spec = candidate as Record<string, unknown>;
-  return (
-    typeof spec.pageId === "string" &&
-    typeof spec.title === "string" &&
-    typeof spec.routeSlug === "string" &&
-    typeof spec.archetypeLabel === "string" &&
-    Array.isArray(spec.blocks) &&
-    spec.blocks.every(
-      (b) =>
-        Boolean(b) &&
-        typeof b === "object" &&
-        typeof (b as Record<string, unknown>).id === "string" &&
-        typeof (b as Record<string, unknown>).type === "string"
-    )
-  );
-}
-
 export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
   designProxyUrl: initialProxyUrl = "",
 }) => {
@@ -114,11 +121,27 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
   const [activeVersion, setActiveVersion] = useState<number>(0);
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [previewTab, setPreviewTab] = useState<
-    "preview" | "spec" | "governance"
+    "preview" | "adaptive" | "spec" | "loader" | "governance"
   >("preview");
   const [providerId, setProviderId] =
     useState<SupportedProviderId>("fluent-ui");
   const [darkSurface, setDarkSurface] = useState(false);
+  const [displayMode, setDisplayMode] =
+    useState<CanvasDisplayMode>("fullscreen");
+  const [copiedAdaptiveJson, setCopiedAdaptiveJson] = useState(false);
+  const [copiedDesignJson, setCopiedDesignJson] = useState(false);
+  const [activeWaiAria, setActiveWaiAria] = useState<WaiAriaMetadata | null>(
+    null
+  );
+  const [activeTokenOverrides, setActiveTokenOverrides] =
+    useState<W3cTokenOverrides | null>(null);
+  const [layoutImportText, setLayoutImportText] = useState<string>("");
+  const [layoutImportError, setLayoutImportError] = useState<string | null>(
+    null
+  );
+  const [layoutImportSource, setLayoutImportSource] = useState<string | null>(
+    null
+  );
 
   const [proxyUrlInput, setProxyUrlInput] = useState(initialProxyUrl);
   const [governanceRecord, setGovernanceRecord] =
@@ -135,7 +158,229 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
     chatBottomRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }, [messages.length]);
 
-  const surfaceBg = darkSurface ? "#09090b" : "#ffffff";
+  const surfaceBg =
+    previewTab === "preview" && activeTokenOverrides?.surfaceBg
+      ? activeTokenOverrides.surfaceBg
+      : darkSurface
+        ? "#09090b"
+        : "#ffffff";
+
+  const compiledAdaptiveCardJson = useMemo(
+    () =>
+      activeSpec
+        ? JSON.stringify(compileSpecToAdaptiveCard(activeSpec, displayMode), null, 2)
+        : null,
+    [activeSpec, displayMode]
+  );
+
+  const exportedScreenLayoutJson = useMemo(() => {
+    if (!activeSpec) {
+      return null;
+    }
+    try {
+      return JSON.stringify(
+        composedSpecToW3cScreenLayout(activeSpec, {
+          providerId,
+          darkSurface,
+          displayMode,
+          customTokens: activeTokenOverrides,
+          customAria: activeWaiAria,
+        }),
+        null,
+        2
+      );
+    } catch {
+      return JSON.stringify(activeSpec, null, 2);
+    }
+  }, [
+    activeSpec,
+    providerId,
+    darkSurface,
+    displayMode,
+    activeTokenOverrides,
+    activeWaiAria,
+  ]);
+
+  function handleCopyAdaptiveJson() {
+    if (!compiledAdaptiveCardJson) {
+      return;
+    }
+    try {
+      void Promise.resolve(
+        navigator.clipboard?.writeText(compiledAdaptiveCardJson)
+      ).catch(() => undefined);
+    } catch {
+      // Ignore clipboard failures in restricted environments
+    }
+    setCopiedAdaptiveJson(true);
+    setTimeout(() => setCopiedAdaptiveJson(false), 1800);
+  }
+
+  function handleCopyDesignJson() {
+    if (!exportedScreenLayoutJson) {
+      return;
+    }
+    try {
+      void Promise.resolve(
+        navigator.clipboard?.writeText(exportedScreenLayoutJson)
+      ).catch(() => undefined);
+    } catch {
+      // Ignore clipboard failures in restricted environments
+    }
+    setCopiedDesignJson(true);
+    setTimeout(() => setCopiedDesignJson(false), 1800);
+  }
+
+  async function handleLoadLayoutJson(rawJson: string) {
+    const trimmed = rawJson.trim();
+    if (!trimmed) {
+      setLayoutImportError(
+        "Paste a strict W3C ScreenLayout JSON or Microsoft Adaptive Card v1.5 JSON payload before loading."
+      );
+      return;
+    }
+
+    const userMsg: ChatMessage = {
+      id: `u-import-${Date.now()}-${Math.random()}`,
+      sender: "user",
+      text: `Load layout JSON (${trimmed.length} chars)`,
+      timestamp: "JSON Import",
+    };
+
+    try {
+      const loaded = loadScreenLayoutFromJson(trimmed, {
+        providerId,
+        darkSurface,
+        displayMode,
+      });
+
+      const targetProvider = loaded.preferredProvider ?? providerId;
+      const nextDark = loaded.darkSurface ?? darkSurface;
+      const nextDisplay = loaded.displayMode ?? displayMode;
+
+      const govRecord = await runStudioGovernanceCheck({
+        runSeq: govSeqRef.current + 1,
+        providerId: targetProvider,
+        spec: loaded.spec,
+        blockedUnsafe: false,
+        priorSnapshot:
+          governanceRecord &&
+          governanceRecord.snapshot.decision.verdict === "allow"
+            ? governanceRecord.snapshot
+            : null,
+        handoffReason:
+          targetProvider !== providerId && governanceRecord
+            ? "provider_swap"
+            : undefined,
+        checkpointSequence:
+          targetProvider !== providerId && governanceRecord
+            ? (checkpointSeqRef.current += 1)
+            : checkpointSeqRef.current,
+      });
+
+      govSeqRef.current += 1;
+      setGovernanceRecord(govRecord);
+      setGovernanceError(null);
+
+      if (govRecord.snapshot.decision.verdict !== "allow") {
+        const denyReason = `RPAS denied imported layout (verdict=${govRecord.snapshot.decision.verdict}).`;
+        versionCounterRef.current += 1;
+        const v = versionCounterRef.current;
+        setLayoutImportError(denyReason);
+        setBlockedReason(denyReason);
+        setActiveSpec(null);
+        setActiveWaiAria(null);
+        setActiveTokenOverrides(null);
+        setActiveVersion(v);
+        setMessages((prev) => [
+          ...prev,
+          userMsg,
+          {
+            id: `a-import-deny-${Date.now()}`,
+            sender: "assistant",
+            text: denyReason,
+            timestamp: "Blocked",
+            versionNumber: v,
+            versionTitle: "Imported Layout Denied by RPAS",
+            versionMeta: "RPAS Stage 5 fail-closed",
+            versionSpec: null,
+            blocked: true,
+          },
+        ]);
+        return;
+      }
+
+      versionCounterRef.current += 1;
+      const v = versionCounterRef.current;
+      setProviderId(targetProvider);
+      setDarkSurface(nextDark);
+      setDisplayMode(nextDisplay);
+      setActiveSpec(loaded.spec);
+      setActiveWaiAria(loaded.waiAria);
+      setActiveTokenOverrides(loaded.tokenOverrides);
+      setLayoutImportError(null);
+      setLayoutImportSource(loaded.sourceFormat);
+      setBlockedReason(null);
+      setActiveVersion(v);
+      setPreviewTab("preview");
+
+      const formatLabel =
+        loaded.sourceFormat === "adaptive-card-v1.5"
+          ? "Adaptive Card v1.5"
+          : "W3C ScreenLayout";
+      setMessages((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: `a-import-${Date.now()}`,
+          sender: "assistant",
+          text: `Loaded "${loaded.spec.title}" from ${formatLabel} (${loaded.spec.blocks.length} Ajv-validated blocks · WAI-ARIA role=${loaded.waiAria.landmarkRole}, WCAG ${loaded.waiAria.wcagLevel} · DTCG v2025.10 tokens) and verified via RPAS.`,
+          timestamp: "Loaded",
+          versionNumber: v,
+          versionTitle: loaded.spec.title,
+          versionMeta: `${loaded.spec.blocks.length} blocks · ${formatLabel}`,
+          versionSpec: loaded.spec,
+          versionWaiAria: loaded.waiAria,
+          versionTokenOverrides: loaded.tokenOverrides,
+          blocked: false,
+        },
+      ]);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Failed schema validation for screen layout JSON.";
+      versionCounterRef.current += 1;
+      const v = versionCounterRef.current;
+      setLayoutImportError(msg);
+      setBlockedReason(`Rejected imported layout JSON (fail-closed): ${msg}`);
+      setActiveSpec(null);
+      setActiveWaiAria(null);
+      setActiveTokenOverrides(null);
+      setActiveVersion(v);
+      setMessages((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: `a-import-err-${Date.now()}`,
+          sender: "assistant",
+          text: msg,
+          timestamp: "Blocked",
+          versionNumber: v,
+          versionTitle: "Invalid Layout JSON Blocked",
+          versionMeta: "Ajv / parseContractJson fail-closed",
+          versionSpec: null,
+          blocked: true,
+        },
+      ]);
+      void triggerUnderTheHoodGovernance({
+        targetProvider: providerId,
+        spec: null,
+        blockedUnsafe: true,
+        priorRecord: null,
+      });
+    }
+  }
 
   async function triggerUnderTheHoodGovernance(params: {
     targetProvider: SupportedProviderId;
@@ -196,6 +441,10 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
     const trimmedProxy = proxyUrlInput.trim();
     let outcome = interpretDesignStudioTurn(text, activeSpec);
 
+    let proxyAria: WaiAriaMetadata | null = null;
+    let proxyTokens: W3cTokenOverrides | null = null;
+    let proxyFormatMeta: string | null = null;
+
     // Optional live backend composer (/v1/design/compose) when explicitly configured:
     if (trimmedProxy && !outcome.rejectedUnsafe) {
       try {
@@ -224,28 +473,40 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
           };
         } else {
           const parsed = parseContractJson(rawBody) as Record<string, unknown>;
-          if (isValidComposedPageSpec(parsed.spec)) {
-            outcome = {
-              spec: parsed.spec,
-              suggestedProvider: outcome.suggestedProvider,
-              darkSurface: outcome.darkSurface,
-              assistantReply:
-                typeof parsed.assistantReply === "string"
-                  ? parsed.assistantReply
-                  : `Generated "${parsed.spec.title}" via design proxy and verified via AXR + RPAS.`,
-              versionTitle: parsed.spec.title,
-              versionMeta: `${parsed.spec.blocks.length} blocks · Proxy`,
-              rejectedUnsafe: false,
-            };
-          }
+          const rawCandidate = parsed.spec ?? parsed;
+          const loadedProxy = loadScreenLayoutFromParsed(rawCandidate, {
+            providerId: outcome.suggestedProvider ?? providerId,
+            darkSurface: outcome.darkSurface ?? darkSurface,
+            displayMode: outcome.displayMode ?? displayMode,
+          });
+          proxyAria = loadedProxy.waiAria;
+          proxyTokens = loadedProxy.tokenOverrides;
+          proxyFormatMeta = loadedProxy.sourceFormat;
+          outcome = {
+            spec: loadedProxy.spec,
+            suggestedProvider:
+              loadedProxy.preferredProvider ?? outcome.suggestedProvider,
+            darkSurface: loadedProxy.darkSurface ?? outcome.darkSurface,
+            displayMode: loadedProxy.displayMode ?? outcome.displayMode,
+            assistantReply:
+              typeof parsed.assistantReply === "string"
+                ? parsed.assistantReply
+                : `Generated "${loadedProxy.spec.title}" via schema-validated W3C proxy (${loadedProxy.sourceFormat}) and verified via AXR + RPAS.`,
+            versionTitle: loadedProxy.spec.title,
+            versionMeta: `${loadedProxy.spec.blocks.length} blocks · W3C Proxy`,
+            rejectedUnsafe: false,
+          };
         }
-      } catch {
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Design proxy payload failed schema validation or timed out";
         outcome = {
           spec: null,
-          assistantReply:
-            "Blocked at Stage 1 Safety Boundary: design proxy timed out or returned unreachable output (fail-closed).",
+          assistantReply: `Blocked at Stage 1 Safety Boundary: remote design proxy returned an unsafe or rejected response (${msg}).`,
           versionTitle: "Design Proxy Fail-Closed",
-          versionMeta: "RPAS Stage 1 fail-closed",
+          versionMeta: "Ajv / RPAS Stage 1 fail-closed",
           rejectedUnsafe: true,
         };
       }
@@ -258,12 +519,19 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
     if (outcome.darkSurface !== undefined) {
       setDarkSurface(outcome.darkSurface);
     }
+    if (outcome.displayMode !== undefined) {
+      setDisplayMode(outcome.displayMode);
+    }
 
     if (outcome.rejectedUnsafe) {
       versionCounterRef.current += 1;
       const v = versionCounterRef.current;
       setBlockedReason(outcome.assistantReply);
       setActiveSpec(null);
+      setActiveWaiAria(null);
+      setActiveTokenOverrides(null);
+      setLayoutImportSource(null);
+      setLayoutImportError(null);
       setActiveVersion(v);
       setPreviewTab("preview");
       setChatInput("");
@@ -297,6 +565,10 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
       versionCounterRef.current += 1;
       const v = versionCounterRef.current;
       setActiveSpec(outcome.spec);
+      setActiveWaiAria(proxyAria);
+      setActiveTokenOverrides(proxyTokens);
+      setLayoutImportSource(proxyFormatMeta);
+      setLayoutImportError(null);
       setActiveVersion(v);
       setPreviewTab("preview");
       setChatInput("");
@@ -312,6 +584,8 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
           versionTitle: outcome.versionTitle,
           versionMeta: outcome.versionMeta,
           versionSpec: outcome.spec,
+          versionWaiAria: proxyAria,
+          versionTokenOverrides: proxyTokens,
         },
       ]);
 
@@ -376,6 +650,8 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
     if (msg.blocked) {
       setBlockedReason(msg.text);
       setActiveSpec(null);
+      setActiveWaiAria(null);
+      setActiveTokenOverrides(null);
       setActiveVersion(msg.versionNumber);
       setPreviewTab("preview");
       void triggerUnderTheHoodGovernance({
@@ -389,6 +665,9 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
     if (msg.versionSpec) {
       setBlockedReason(null);
       setActiveSpec(msg.versionSpec);
+      setActiveWaiAria(msg.versionWaiAria ?? null);
+      setActiveTokenOverrides(msg.versionTokenOverrides ?? null);
+      setLayoutImportError(null);
       setActiveVersion(msg.versionNumber);
       setPreviewTab("preview");
       void triggerUnderTheHoodGovernance({
@@ -405,10 +684,15 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
     govSeqRef.current += 1;
     checkpointSeqRef.current = 1;
     setActiveSpec(null);
+    setActiveWaiAria(null);
+    setActiveTokenOverrides(null);
+    setLayoutImportError(null);
+    setLayoutImportSource(null);
     setActiveVersion(0);
     setBlockedReason(null);
     setPreviewTab("preview");
     setDarkSurface(false);
+    setDisplayMode("fullscreen");
     setGovernanceRecord(null);
     setGovernancePending(false);
     setGovernanceError(null);
@@ -685,6 +969,8 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
             display: "grid",
             gap: 4,
             flexShrink: 0,
+            maxHeight: 168,
+            overflowY: "auto",
           }}
         >
           <span
@@ -886,6 +1172,28 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={previewTab === "adaptive"}
+                  onClick={() => setPreviewTab("adaptive")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    border: "none",
+                    fontSize: 11,
+                    fontWeight: previewTab === "adaptive" ? 600 : 500,
+                    background: previewTab === "adaptive" ? "#ffffff" : "transparent",
+                    color: previewTab === "adaptive" ? "#09090b" : "#71717a",
+                    boxShadow:
+                      previewTab === "adaptive"
+                        ? "0 1px 2px rgba(0,0,0,0.06)"
+                        : "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Adaptive Card JSON
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={previewTab === "spec"}
                   onClick={() => setPreviewTab("spec")}
                   style={{
@@ -904,6 +1212,28 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                   }}
                 >
                   Design JSON
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewTab === "loader"}
+                  onClick={() => setPreviewTab("loader")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    border: "none",
+                    fontSize: 11,
+                    fontWeight: previewTab === "loader" ? 600 : 500,
+                    background: previewTab === "loader" ? "#ffffff" : "transparent",
+                    color: previewTab === "loader" ? "#09090b" : "#71717a",
+                    boxShadow:
+                      previewTab === "loader"
+                        ? "0 1px 2px rgba(0,0,0,0.06)"
+                        : "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Load Layout JSON
                 </button>
                 <button
                   type="button"
@@ -990,6 +1320,44 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                 ))}
               </div>
 
+              <div
+                role="group"
+                aria-label="Copilot & SPFx Display Mode"
+                style={{ display: "inline-flex", gap: 3 }}
+              >
+                {(
+                  [
+                    { id: "fullscreen", label: "Fullscreen" },
+                    { id: "inline", label: "Inline" },
+                    { id: "compact_320", label: "320px" },
+                  ] as const
+                ).map((modeOpt) => (
+                  <button
+                    key={modeOpt.id}
+                    type="button"
+                    aria-pressed={displayMode === modeOpt.id}
+                    onClick={() => setDisplayMode(modeOpt.id)}
+                    style={{
+                      padding: "3px 7px",
+                      borderRadius: 5,
+                      fontSize: 11,
+                      cursor: "pointer",
+                      border:
+                        displayMode === modeOpt.id
+                          ? "1px solid #09090b"
+                          : "1px solid #e4e4e7",
+                      background:
+                        displayMode === modeOpt.id ? "#09090b" : "#ffffff",
+                      color:
+                        displayMode === modeOpt.id ? "#fafafa" : "#52525b",
+                      fontWeight: displayMode === modeOpt.id ? 600 : 500,
+                    }}
+                  >
+                    {modeOpt.label}
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
                 aria-pressed={darkSurface}
@@ -1024,15 +1392,167 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
               color: previewTab === "preview" && darkSurface ? "#fafafa" : "#09090b",
             }}
           >
-            {previewTab === "spec" ? (
+            {previewTab === "adaptive" ? (
               <div style={{ maxWidth: 880, margin: "0 auto", display: "grid", gap: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h2 style={{ margin: 0, fontSize: 15, color: "#09090b" }}>
-                    Declarative 12-Block Design Spec
-                  </h2>
-                  <span style={{ fontSize: 12, color: "#71717a" }}>
-                    {activeSpec ? `${activeSpec.blocks.length} active blocks` : "Empty"}
-                  </span>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: "grid", gap: 2 }}>
+                    <h2 style={{ margin: 0, fontSize: 15, color: "#09090b" }}>
+                      Microsoft Adaptive Card v1.5 Payload
+                    </h2>
+                    <span style={{ fontSize: 12, color: "#71717a" }}>
+                      Portable declarative schema for Teams Bots, Copilot Agents, Outlook, and Viva Connections ACEs
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSwitchProvider("adaptive-cards");
+                        setPreviewTab("preview");
+                      }}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #09090b",
+                        background: "#09090b",
+                        color: "#fafafa",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Render in Adaptive Cards Preview
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!compiledAdaptiveCardJson}
+                      onClick={handleCopyAdaptiveJson}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #d4d4d8",
+                        background: "#ffffff",
+                        color: "#18181b",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: compiledAdaptiveCardJson ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      {copiedAdaptiveJson ? "Copied!" : "Copy JSON"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!compiledAdaptiveCardJson}
+                      onClick={() => {
+                        if (compiledAdaptiveCardJson) {
+                          setLayoutImportText(compiledAdaptiveCardJson);
+                          void handleLoadLayoutJson(compiledAdaptiveCardJson);
+                        }
+                      }}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #d4d4d8",
+                        background: "#ffffff",
+                        color: "#0f4c81",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: compiledAdaptiveCardJson ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      Import Card Back to Canvas
+                    </button>
+                  </div>
+                </div>
+                <pre
+                  aria-label="Generated Adaptive Card JSON"
+                  style={{
+                    margin: 0,
+                    padding: 14,
+                    borderRadius: 8,
+                    border: "1px solid #e4e4e7",
+                    background: "#ffffff",
+                    color: "#18181b",
+                    fontSize: 12,
+                    lineHeight: 1.5,
+                    overflowX: "auto",
+                  }}
+                >
+                  {compiledAdaptiveCardJson ??
+                    "// No composed page yet. Ask in Studio Chat to generate a Microsoft Adaptive Card v1.5 payload."}
+                </pre>
+              </div>
+            ) : previewTab === "spec" ? (
+              <div style={{ maxWidth: 880, margin: "0 auto", display: "grid", gap: 10 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: "grid", gap: 2 }}>
+                    <h2 style={{ margin: 0, fontSize: 15, color: "#09090b" }}>
+                      W3C ScreenLayout v0.2 JSON
+                    </h2>
+                    <span style={{ fontSize: 12, color: "#71717a" }}>
+                      {activeSpec
+                        ? `${activeSpec.blocks.length} active blocks · Draft 2020-12 + WAI-ARIA + W3C DTCG v2025.10`
+                        : "Empty"}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      disabled={!exportedScreenLayoutJson}
+                      onClick={handleCopyDesignJson}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #d4d4d8",
+                        background: "#ffffff",
+                        color: "#18181b",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: exportedScreenLayoutJson ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      {copiedDesignJson ? "Copied Screen JSON!" : "Copy Screen JSON"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!exportedScreenLayoutJson}
+                      onClick={() => {
+                        if (exportedScreenLayoutJson) {
+                          setLayoutImportText(exportedScreenLayoutJson);
+                          setLayoutImportError(null);
+                          setPreviewTab("loader");
+                        }
+                      }}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #09090b",
+                        background: "#09090b",
+                        color: "#fafafa",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: exportedScreenLayoutJson ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      Edit &amp; Re-Load JSON
+                    </button>
+                  </div>
                 </div>
                 <pre
                   aria-label="Generated Design JSON"
@@ -1048,10 +1568,244 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                     overflowX: "auto",
                   }}
                 >
-                  {activeSpec
-                    ? JSON.stringify(activeSpec, null, 2)
-                    : "// No composed page yet. Ask in Studio Chat to generate a Design JSON spec."}
+                  {exportedScreenLayoutJson ??
+                    "// No composed page yet. Ask in Studio Chat or Load Layout JSON to inspect strict W3C ScreenLayout v0.2 JSON."}
                 </pre>
+              </div>
+            ) : previewTab === "loader" ? (
+              <div style={{ maxWidth: 880, margin: "0 auto", display: "grid", gap: 12 }}>
+                <div style={{ display: "grid", gap: 3 }}>
+                  <h2 style={{ margin: 0, fontSize: 15, color: "#09090b" }}>
+                    W3C ScreenLayout &amp; Adaptive Card JSON Loader
+                  </h2>
+                  <p style={{ margin: 0, fontSize: 12, color: "#52525b", lineHeight: 1.5 }}>
+                    Paste or upload either a strict <code>ScreenLayout</code> JSON (Draft 2020-12 + WAI-ARIA + W3C DTCG v2025.10 tokens) or a Microsoft <code>AdaptiveCard</code> v1.5 JSON. Every payload is verified fail-closed via <code>parseContractJson</code>, Ajv, and AXR + RPAS before rendering across any of the 12 providers.
+                  </p>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadLayoutJson(layoutImportText)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "1px solid #09090b",
+                      background: "#09090b",
+                      color: "#fafafa",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Validate &amp; Load Layout
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLayoutImportError(null);
+                      setLayoutImportText(
+                        JSON.stringify(
+                          {
+                            $schema:
+                              "https://fui.architecture/schemas/axr-contract-001/v0.2/screen-layout.schema.json",
+                            contractId: "AXR-CONTRACT-001",
+                            contractVersion: "0.2",
+                            objectType: "ScreenLayout",
+                            pageId: "w3c-sample-screen",
+                            title: "W3C DTCG Violet Control Screen",
+                            routeSlug: "w3c/control-screen",
+                            archetypeLabel: "W3C DTCG v2025.10 + WAI-ARIA Screen",
+                            layoutMode: "single",
+                            displayMode: "fullscreen",
+                            preferredProvider: "fluent-ui",
+                            darkSurface: false,
+                            waiAria: {
+                              landmarkRole: "main",
+                              label: "W3C DTCG Violet Control Screen",
+                              wcagLevel: "AA",
+                              headingLevel: 1,
+                              liveRegionPoliteness: "polite",
+                            },
+                            designTokens: {
+                              $schema:
+                                "https://www.designtokens.org/schemas/2025.10/format.json",
+                              color: {
+                                surface: {
+                                  $type: "color",
+                                  $value: {
+                                    colorSpace: "srgb",
+                                    components: [1, 1, 1],
+                                    hex: "#ffffff",
+                                  },
+                                },
+                                accent: {
+                                  $type: "color",
+                                  $value: {
+                                    colorSpace: "srgb",
+                                    components: [0.43, 0.16, 0.85],
+                                    hex: "#6d28d9",
+                                  },
+                                },
+                                textPrimary: {
+                                  $type: "color",
+                                  $value: "#09090b",
+                                },
+                              },
+                              dimension: {
+                                radius: {
+                                  $type: "dimension",
+                                  $value: { value: 12, unit: "px" },
+                                },
+                                gap: {
+                                  $type: "dimension",
+                                  $value: "16px",
+                                },
+                              },
+                            },
+                            blocks: [
+                              {
+                                id: "w3c-callout-sample",
+                                type: "callout",
+                                ariaLabel: "W3C Validation Banner",
+                                tone: "success",
+                                title: "W3C DTCG & WAI-ARIA Verified",
+                                body: "Loaded directly from strict screen-layout.schema.json with purple DTCG tokens.",
+                              },
+                              {
+                                id: "w3c-kpi-sample",
+                                type: "kpi_grid",
+                                ariaLabel: "Schema Metrics",
+                                items: [
+                                  {
+                                    id: "m-1",
+                                    label: "Contrast Ratio",
+                                    value: "8.4:1",
+                                    delta: "WCAG AA Verified",
+                                    positive: true,
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                          null,
+                          2
+                        )
+                      );
+                    }}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      border: "1px solid #d4d4d8",
+                      background: "#ffffff",
+                      color: "#18181b",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Load Sample W3C JSON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!exportedScreenLayoutJson}
+                    onClick={() => {
+                      if (exportedScreenLayoutJson) {
+                        setLayoutImportError(null);
+                        setLayoutImportText(exportedScreenLayoutJson);
+                      }
+                    }}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      border: "1px solid #d4d4d8",
+                      background: "#ffffff",
+                      color: "#18181b",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: exportedScreenLayoutJson ? "pointer" : "not-allowed",
+                    }}
+                  >
+                    Fill Active W3C JSON
+                  </button>
+                  <label
+                    style={{
+                      padding: "5px 10px",
+                      borderRadius: 6,
+                      border: "1px dashed #d4d4d8",
+                      background: "#ffffff",
+                      color: "#52525b",
+                      fontSize: 11,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Upload .json
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      aria-label="Upload Layout JSON File"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          void file.text().then((content) => {
+                            setLayoutImportError(null);
+                            setLayoutImportText(content);
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                  {layoutImportSource && !layoutImportError && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#065f46",
+                      }}
+                    >
+                      {`Last loaded format: ${layoutImportSource}`}
+                    </span>
+                  )}
+                </div>
+
+                {layoutImportError && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: 12,
+                      borderRadius: 8,
+                      border: "1px solid #fecaca",
+                      background: "#fef2f2",
+                      color: "#991b1b",
+                      fontSize: 12,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {`Layout JSON rejected (fail-closed): ${layoutImportError}`}
+                  </div>
+                )}
+
+                <textarea
+                  aria-label="Import Layout JSON Input"
+                  rows={16}
+                  value={layoutImportText}
+                  onChange={(e) => setLayoutImportText(e.target.value)}
+                  placeholder='Paste ScreenLayout JSON (with "waiAria" and "designTokens") or AdaptiveCard v1.5 JSON...'
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: 12,
+                    borderRadius: 8,
+                    border: "1px solid #d4d4d8",
+                    background: "#ffffff",
+                    color: "#09090b",
+                    fontSize: 12,
+                    fontFamily: "ui-monospace, monospace",
+                    lineHeight: 1.5,
+                    resize: "vertical",
+                  }}
+                />
               </div>
             ) : previewTab === "governance" ? (
               <div
@@ -1307,7 +2061,7 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                     lineHeight: 1.5,
                   }}
                 >
-                  Pick a Starter Design on the left or describe your own SaaS dashboard, landing page, form, pricing calculator, or kanban board. Switch live across all 8 real UI providers (Fluent, MUI, Radix, shadcn/ui, Ant Design, Mantine, Chakra UI, React Aria) while AXR + RPAS guard every turn under the hood.
+                  Pick a Starter Design on the left or describe your own SaaS dashboard, landing page, form, pricing calculator, or kanban board. Switch live across all 12 real UI providers (Fluent, MUI, Radix, shadcn/ui, Ant Design, Mantine, Chakra UI, React Aria, IBM Carbon, Headless UI, HeroUI, Adaptive Cards) while AXR + RPAS guard every turn under the hood.
                 </p>
                 <div
                   style={{
@@ -1340,6 +2094,9 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                 spec={activeSpec}
                 providerId={providerId}
                 darkSurface={darkSurface}
+                displayMode={displayMode}
+                waiAria={activeWaiAria}
+                tokenOverrides={activeTokenOverrides}
                 onUpdateBlock={handleUpdateBlock}
               />
             )}
