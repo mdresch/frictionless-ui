@@ -156,7 +156,7 @@ export interface VisibleUiContext {
     | "heroui"
     | "adaptive-cards";
   displayMode: "fullscreen" | "inline" | "compact_320";
-  layoutMode: "single" | "sharepoint_two_third" | "multi_column";
+  layoutMode: "single" | "sharepoint_two_third" | "multi_column" | "tabbed" | "wizard";
   waiAriaLabel?: string;
   blocks: VisibleUiBlockSummary[];
 }
@@ -212,7 +212,9 @@ const visibleUiContextSchema = {
       ],
     },
     displayMode: { enum: ["fullscreen", "inline", "compact_320"] },
-    layoutMode: { enum: ["single", "sharepoint_two_third", "multi_column"] },
+    layoutMode: {
+      enum: ["single", "sharepoint_two_third", "multi_column", "tabbed", "wizard"],
+    },
     waiAriaLabel: { type: "string", minLength: 1 },
     blocks: {
       type: "array",

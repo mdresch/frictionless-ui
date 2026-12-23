@@ -184,12 +184,193 @@ export type DesignBlock =
 export type CanvasLayoutMode =
   | "single"
   | "sharepoint_two_third"
-  | "multi_column";
+  | "multi_column"
+  | "tabbed"
+  | "wizard";
 export type CanvasLayoutTracks =
   | [string, string]
   | [string, string, string]
   | [string, string, string, string];
 export type CanvasDisplayMode = "fullscreen" | "inline" | "compact_320";
+
+export type AppTypeId =
+  | "sharepoint_intranet"
+  | "sharepoint_helpdesk"
+  | "sharepoint_onboarding"
+  | "finance_ledger"
+  | "finance_reconciliations"
+  | "finance_cash_flow"
+  | "finance_forecast"
+  | "finance_budget"
+  | "project_management"
+  | "hr"
+  | "payroll"
+  | "marketing"
+  | "sales"
+  | "analytics_dashboard"
+  | "landing_page"
+  | "settings_console"
+  | "comparison_matrix"
+  | "event_rsvp"
+  | "pricing_calculator"
+  | "kanban_board"
+  | "task_checklist"
+  | "guided_wizard"
+  | "custom_app";
+
+export interface AppTypeLayoutProfile {
+  layoutMode: CanvasLayoutMode;
+  layoutTracks?: CanvasLayoutTracks;
+}
+
+export const APP_TYPE_LAYOUTS: Record<AppTypeId, AppTypeLayoutProfile> = {
+  sharepoint_intranet: { layoutMode: "sharepoint_two_third" },
+  sharepoint_helpdesk: { layoutMode: "sharepoint_two_third" },
+  sharepoint_onboarding: { layoutMode: "sharepoint_two_third" },
+  finance_ledger: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,2fr)", "minmax(260px,1fr)"],
+  },
+  finance_reconciliations: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,2fr)", "minmax(260px,1fr)"],
+  },
+  finance_cash_flow: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+  },
+  finance_forecast: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+  },
+  finance_budget: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+  },
+  project_management: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,3fr)", "minmax(280px,1fr)"],
+  },
+  hr: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+  },
+  payroll: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,2fr)", "minmax(260px,1fr)"],
+  },
+  marketing: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+  },
+  sales: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,3fr)", "minmax(280px,1fr)"],
+  },
+  analytics_dashboard: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+  },
+  settings_console: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(0,2fr)", "minmax(260px,1fr)"],
+  },
+  comparison_matrix: {
+    layoutMode: "multi_column",
+    layoutTracks: ["minmax(260px,1fr)", "minmax(0,2fr)"],
+  },
+  landing_page: { layoutMode: "single" },
+  event_rsvp: { layoutMode: "single" },
+  pricing_calculator: { layoutMode: "single" },
+  kanban_board: { layoutMode: "single" },
+  task_checklist: { layoutMode: "single" },
+  guided_wizard: { layoutMode: "wizard" },
+  custom_app: { layoutMode: "single" },
+};
+
+export function getLayoutForAppType(appType: AppTypeId): AppTypeLayoutProfile {
+  const profile = APP_TYPE_LAYOUTS[appType];
+  return profile.layoutTracks
+    ? {
+        layoutMode: profile.layoutMode,
+        layoutTracks: [...profile.layoutTracks] as CanvasLayoutTracks,
+      }
+    : { layoutMode: profile.layoutMode };
+}
+
+function detectExplicitLayoutOverride(
+  prompt: string
+): AppTypeLayoutProfile | undefined {
+  if (/\b(?:tabbed|tabs?\s+layout|multi[- ]tab)\b/i.test(prompt)) {
+    return { layoutMode: "tabbed" };
+  }
+  if (/\b(?:wizard|stepper|multi[- ]step|step[- ]by[- ]step)\b/i.test(prompt)) {
+    return { layoutMode: "wizard" };
+  }
+  if (/\b(?:holy\s+grail|three[- ]pane|3[- ]pane)\b/i.test(prompt)) {
+    return {
+      layoutMode: "multi_column",
+      layoutTracks: ["240px", "minmax(0,2fr)", "280px"],
+    };
+  }
+  if (/\b(?:four\s*column|4\s*column|4-col|bento\s+grid)\b/i.test(prompt)) {
+    return {
+      layoutMode: "multi_column",
+      layoutTracks: [
+        "minmax(0,1fr)",
+        "minmax(0,1fr)",
+        "minmax(0,1fr)",
+        "minmax(0,1fr)",
+      ],
+    };
+  }
+  if (/\b(?:left\s+sidebar|left\s+rail)\b/i.test(prompt)) {
+    return {
+      layoutMode: "multi_column",
+      layoutTracks: ["260px", "minmax(0,1fr)"],
+    };
+  }
+  if (/\b(?:single\s*column|1\s*column|stacked\s+layout)\b/i.test(prompt)) {
+    return { layoutMode: "single" };
+  }
+  if (/\b(?:three\s*column|3\s*column|3-col)\b/i.test(prompt)) {
+    return {
+      layoutMode: "multi_column",
+      layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)", "minmax(0,1fr)"],
+    };
+  }
+  if (/\b(?:two\s*column|2\s*column|2-col|split\s+layout)\b/i.test(prompt)) {
+    return {
+      layoutMode: "multi_column",
+      layoutTracks: ["minmax(0,1fr)", "minmax(0,1fr)"],
+    };
+  }
+  if (/\b(?:sidebar\s+layout|two[- ]third|2\/3\s+layout)\b/i.test(prompt)) {
+    return { layoutMode: "sharepoint_two_third" };
+  }
+  return undefined;
+}
+
+function applyLayoutProfile(
+  spec: ComposedPageSpec,
+  profile: AppTypeLayoutProfile | undefined
+): ComposedPageSpec {
+  if (!profile) {
+    return spec;
+  }
+  if (profile.layoutMode === "multi_column" && profile.layoutTracks) {
+    return {
+      ...spec,
+      layoutMode: profile.layoutMode,
+      layoutTracks: [...profile.layoutTracks] as CanvasLayoutTracks,
+    };
+  }
+  const { layoutTracks: _removed, ...rest } = spec;
+  return {
+    ...rest,
+    layoutMode: profile.layoutMode,
+  };
+}
 
 export interface ComposedPageSpec {
   pageId: string;
@@ -1063,6 +1244,874 @@ function buildLookBookPreset(
   };
 }
 
+function buildFinancePreset(
+  kind: "ledger" | "reconciliations" | "cash_flow" | "forecast" | "budget"
+): ComposedPageSpec {
+  const ts = Date.now();
+
+  if (kind === "ledger") {
+    return {
+      pageId: `page-fin-ledger-${ts}`,
+      title: "General Ledger & Trial Balance",
+      routeSlug: "finance/general-ledger",
+      archetypeLabel: "Finance Dashboard · General Ledger",
+      ...getLayoutForAppType("finance_ledger"),
+      blocks: [
+        {
+          id: `blk-callout-gl-${ts}`,
+          type: "callout",
+          tone: "success",
+          title: "Q4 Period Close: Trial Balance In Balance ($0.00 Variance)",
+          body: "All posted sub-ledger batches reconciled against the general ledger. 3 manual accrual entries await controller review.",
+        },
+        {
+          id: `blk-kpi-gl-${ts}`,
+          type: "kpi_grid",
+          title: "General Ledger Summary",
+          items: [
+            { id: "gl-k1", label: "Total Debits (YTD)", value: "$14.82M", delta: "+9.4%", positive: true },
+            { id: "gl-k2", label: "Total Credits (YTD)", value: "$14.82M", delta: "+9.4%", positive: true },
+            { id: "gl-k3", label: "Trial Balance Variance", value: "$0.00", delta: "Balanced", positive: true },
+            { id: "gl-k4", label: "Unposted Journal Entries", value: "3", delta: "-5 vs last mo", positive: true },
+          ],
+        },
+        {
+          id: `blk-table-gl-${ts}`,
+          type: "data_table",
+          title: "Recent General Ledger Journal Entries",
+          columns: ["Account", "Journal Description", "Debit / Credit", "Status"],
+          rows: [
+            {
+              id: "gl-r1",
+              cells: ["1010 · Cash & Equivalents", "Enterprise AR Batch #4821", "DR $284,500", "Posted"],
+              status: "active",
+              statusLabel: "Posted",
+            },
+            {
+              id: "gl-r2",
+              cells: ["4010 · SaaS Subscription Rev", "Monthly Deferred Rev Recognition", "CR $612,000", "Posted"],
+              status: "active",
+              statusLabel: "Posted",
+            },
+            {
+              id: "gl-r3",
+              cells: ["2100 · Accrued Liabilities", "Q4 Cloud Hosting Accrual", "CR $48,900", "Review"],
+              status: "pending",
+              statusLabel: "Pending Approval",
+            },
+            {
+              id: "gl-r4",
+              cells: ["6420 · FX Revaluation", "EUR/USD Month-End Adjustment", "DR $14,250", "Flagged"],
+              status: "risk",
+              statusLabel: "Exception",
+            },
+          ],
+        },
+        {
+          id: `blk-chart-gl-${ts}`,
+          type: "chart",
+          title: "Monthly Ledger Posting Volume ($K)",
+          subtitle: "Aggregated journal volume across operating entities",
+          unitPrefix: "$",
+          points: [
+            { label: "Jul", value: 1850 },
+            { label: "Aug", value: 2040 },
+            { label: "Sep", value: 2310 },
+            { label: "Oct", value: 2190 },
+            { label: "Nov", value: 2540 },
+            { label: "Dec", value: 2890 },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (kind === "reconciliations") {
+    return {
+      pageId: `page-fin-recon-${ts}`,
+      title: "Account Reconciliations Workspace",
+      routeSlug: "finance/reconciliations",
+      archetypeLabel: "Finance Dashboard · Account Reconciliations",
+      ...getLayoutForAppType("finance_reconciliations"),
+      blocks: [
+        {
+          id: `blk-callout-rc-${ts}`,
+          type: "callout",
+          tone: "warning",
+          title: "Month-End Close Window: 2 Open Reconciliation Exceptions",
+          body: "Automated bank and sub-ledger matching completed at 97.8%. Resolve remaining timing and FX variances before close cutoff.",
+        },
+        {
+          id: `blk-kpi-rc-${ts}`,
+          type: "kpi_grid",
+          title: "Reconciliation Health",
+          items: [
+            { id: "rc-k1", label: "Accounts Reconciled", value: "42 / 44", delta: "95.5%", positive: true },
+            { id: "rc-k2", label: "Auto-Match Rate", value: "97.8%", delta: "+1.4%", positive: true },
+            { id: "rc-k3", label: "Open Exceptions", value: "2", delta: "-4 vs prior mo", positive: true },
+            { id: "rc-k4", label: "Net Unreconciled Variance", value: "$6,420", delta: "Watch", positive: false },
+          ],
+        },
+        {
+          id: `blk-table-rc-${ts}`,
+          type: "data_table",
+          title: "Bank & Sub-Ledger Reconciliation Queue",
+          columns: ["Account", "Book vs. Statement", "Variance", "Status"],
+          rows: [
+            {
+              id: "rc-r1",
+              cells: ["Operating Checking (USD)", "$4,120,400 / $4,120,400", "$0.00", "Matched"],
+              status: "active",
+              statusLabel: "Reconciled",
+            },
+            {
+              id: "rc-r2",
+              cells: ["Accounts Payable Sub-Ledger", "$388,150 / $388,150", "$0.00", "Matched"],
+              status: "active",
+              statusLabel: "Reconciled",
+            },
+            {
+              id: "rc-r3",
+              cells: ["Stripe Merchant Clearing", "$194,820 / $190,100", "$4,720", "In Transit"],
+              status: "pending",
+              statusLabel: "Timing Diff",
+            },
+            {
+              id: "rc-r4",
+              cells: ["Intercompany FX Clearing (EU)", "$82,300 / $80,600", "$1,700", "Escalated"],
+              status: "risk",
+              statusLabel: "Exception",
+            },
+          ],
+        },
+        {
+          id: `blk-chk-rc-${ts}`,
+          type: "checklist",
+          title: "Close & Reconciliation Sign-Off Checklist",
+          filter: "all",
+          items: [
+            { id: "rc-c1", text: "Import final bank statements & lock feed cutoffs", tag: "Treasury", done: true },
+            { id: "rc-c2", text: "Clear Stripe T+2 settlement timing variance ($4,720)", tag: "AR", done: false },
+            { id: "rc-c3", text: "Post intercompany EUR/USD FX adjustment & obtain controller sign-off", tag: "Close", done: false },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (kind === "cash_flow") {
+    return {
+      pageId: `page-fin-cashflow-${ts}`,
+      title: "Cash Flow & Liquidity Dashboard",
+      routeSlug: "finance/cash-flow",
+      archetypeLabel: "Finance Dashboard · Cash Flow & Treasury",
+      ...getLayoutForAppType("finance_cash_flow"),
+      blocks: [
+        {
+          id: `blk-kpi-cf-${ts}`,
+          type: "kpi_grid",
+          title: "Liquidity & Cash Position",
+          items: [
+            { id: "cf-k1", label: "Ending Cash Balance", value: "$6.84M", delta: "+$310K MoM", positive: true },
+            { id: "cf-k2", label: "Operating Cash Flow (30d)", value: "+$412K", delta: "+14.8%", positive: true },
+            { id: "cf-k3", label: "Monthly Net Cash Flow", value: "+$310K", delta: "Cash Positive", positive: true },
+            { id: "cf-k4", label: "Cash Runway", value: "26 mos", delta: "+3 mos", positive: true },
+          ],
+        },
+        {
+          id: `blk-chart-cf-${ts}`,
+          type: "chart",
+          title: "6-Month Net Operating Cash Flow ($K)",
+          subtitle: "Monthly cash inflows net of operating disbursements",
+          unitPrefix: "$",
+          points: [
+            { label: "Jul", value: 180 },
+            { label: "Aug", value: 225 },
+            { label: "Sep", value: 195 },
+            { label: "Oct", value: 290 },
+            { label: "Nov", value: 345 },
+            { label: "Dec", value: 412 },
+          ],
+        },
+        {
+          id: `blk-table-cf-${ts}`,
+          type: "data_table",
+          title: "30-Day Cash Inflows & Outflows",
+          columns: ["Cash Flow Line", "Category", "30d Amount", "Status"],
+          rows: [
+            {
+              id: "cf-r1",
+              cells: ["Enterprise Customer Collections", "Operating Inflow", "+$1,140,000", "Settled"],
+              status: "active",
+              statusLabel: "Inflow",
+            },
+            {
+              id: "cf-r2",
+              cells: ["Global Payroll & Benefits", "Operating Outflow", "-$548,000", "Scheduled"],
+              status: "active",
+              statusLabel: "Cleared",
+            },
+            {
+              id: "cf-r3",
+              cells: ["Cloud & SaaS Vendor AP", "Operating Outflow", "-$180,000", "Due Net-15"],
+              status: "pending",
+              statusLabel: "Scheduled",
+            },
+            {
+              id: "cf-r4",
+              cells: ["EU VAT Quarterly Remittance", "Tax Outflow", "-$102,000", "Upcoming"],
+              status: "risk",
+              statusLabel: "Due in 5d",
+            },
+          ],
+        },
+        {
+          id: `blk-callout-cf-${ts}`,
+          type: "callout",
+          tone: "info",
+          title: "Treasury Reserve Policy: Compliant",
+          body: "Liquid cash reserves exceed the 18-month board minimum threshold. $2.5M is allocated to 90-day T-bills yielding 4.65% APY.",
+        },
+      ],
+    };
+  }
+
+  if (kind === "forecast") {
+    return {
+      pageId: `page-fin-forecast-${ts}`,
+      title: "Financial Forecast & FP&A Model",
+      routeSlug: "finance/forecast",
+      archetypeLabel: "Finance Dashboard · Financial Forecast",
+      ...getLayoutForAppType("finance_forecast"),
+      blocks: [
+        {
+          id: `blk-kpi-fc-${ts}`,
+          type: "kpi_grid",
+          title: "FY Rolling Forecast Highlights",
+          items: [
+            { id: "fc-k1", label: "Projected FY Revenue", value: "$12.6M", delta: "+8.2% vs Plan", positive: true },
+            { id: "fc-k2", label: "Forecast Accuracy (Q3)", value: "96.4%", delta: "+1.9%", positive: true },
+            { id: "fc-k3", label: "Projected Gross Margin", value: "78.5%", delta: "+1.2 pts", positive: true },
+            { id: "fc-k4", label: "Projected Q4 Ending Cash", value: "$7.9M", delta: "+$620K", positive: true },
+          ],
+        },
+        {
+          id: `blk-chart-fc-${ts}`,
+          type: "chart",
+          title: "6-Month Rolling Revenue Forecast ($K)",
+          subtitle: "Base-case projection incorporating pipeline conversion & churn",
+          unitPrefix: "$",
+          points: [
+            { label: "Jan", value: 940 },
+            { label: "Feb", value: 995 },
+            { label: "Mar", value: 1060 },
+            { label: "Apr", value: 1125 },
+            { label: "May", value: 1190 },
+            { label: "Jun", value: 1280 },
+          ],
+        },
+        {
+          id: `blk-cards-fc-${ts}`,
+          type: "card_grid",
+          title: "FP&A Forecast Scenarios",
+          columns: 3,
+          cards: [
+            {
+              id: "fc-s1",
+              badge: "Recommended",
+              title: "Base Case",
+              description: "112% NRR with steady enterprise close rates and planned Q2 hiring.",
+              metric: "$12.6M FY Rev",
+              footer: "78.5% GM",
+            },
+            {
+              id: "fc-s2",
+              badge: "Upside",
+              title: "Accelerated Growth",
+              description: "120% NRR driven by EMEA expansion and Copilot add-on attach rate.",
+              metric: "$14.1M FY Rev",
+              footer: "80.2% GM",
+            },
+            {
+              id: "fc-s3",
+              badge: "Stress Test",
+              title: "Conservative Downside",
+              description: "Extended 90-day enterprise sales cycles with discretionary spend freeze.",
+              metric: "$11.0M FY Rev",
+              footer: "24m Runway",
+            },
+          ],
+        },
+        {
+          id: `blk-table-fc-${ts}`,
+          type: "data_table",
+          title: "Department Forecast vs. Annual Plan",
+          columns: ["Cost Center", "Annual Plan", "Latest Forecast", "Status"],
+          rows: [
+            {
+              id: "fc-r1",
+              cells: ["Enterprise Sales", "$3,200,000", "$3,480,000 (+8.8%)", "Ahead"],
+              status: "active",
+              statusLabel: "On Track",
+            },
+            {
+              id: "fc-r2",
+              cells: ["R&D & Platform", "$4,100,000", "$4,050,000 (-1.2%)", "Under Plan"],
+              status: "active",
+              statusLabel: "Favorable",
+            },
+            {
+              id: "fc-r3",
+              cells: ["Cloud Infrastructure", "$840,000", "$915,000 (+8.9%)", "Watch"],
+              status: "pending",
+              statusLabel: "Re-forecast",
+            },
+            {
+              id: "fc-r4",
+              cells: ["G&A & Compliance", "$1,150,000", "$1,260,000 (+9.6%)", "Audit Fee"],
+              status: "risk",
+              statusLabel: "Over Plan",
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  return {
+    pageId: `page-fin-budget-${ts}`,
+    title: "Budget vs. Actuals Dashboard",
+    routeSlug: "finance/budget",
+    archetypeLabel: "Finance Dashboard · Budget vs. Actuals",
+    ...getLayoutForAppType("finance_budget"),
+    blocks: [
+      {
+        id: `blk-kpi-bg-${ts}`,
+        type: "kpi_grid",
+        title: "FY Operating Budget Utilization",
+        items: [
+          { id: "bg-k1", label: "Annual Operating Budget", value: "$9.60M", delta: "FY26 Approved", positive: true },
+          { id: "bg-k2", label: "YTD Actual Spend", value: "$7.14M", delta: "74.4% Used", positive: true },
+          { id: "bg-k3", label: "Remaining Allocation", value: "$2.46M", delta: "25.6% Left", positive: true },
+          { id: "bg-k4", label: "Departments Over Cap", value: "1 / 4", delta: "Cloud +6.8%", positive: false },
+        ],
+      },
+      {
+        id: `blk-ctrl-bg-${ts}`,
+        type: "controls_bar",
+        title: "Department Budget Cap & Variance Filter",
+        sliderLabel: "Max Department Spend Cap",
+        sliderMin: 500,
+        sliderMax: 4500,
+        sliderStep: 100,
+        sliderValue: 3200,
+        sliderUnitPrefix: "$",
+        toggleLabel: "Over-Budget Departments Only",
+        toggleActive: false,
+      },
+      {
+        id: `blk-chart-bg-${ts}`,
+        type: "chart",
+        title: "Monthly Actual Spend ($K)",
+        subtitle: "Consolidated departmental spend against monthly budget pacing",
+        unitPrefix: "$",
+        points: [
+          { label: "Jul", value: 760 },
+          { label: "Aug", value: 790 },
+          { label: "Sep", value: 815 },
+          { label: "Oct", value: 840 },
+          { label: "Nov", value: 865 },
+          { label: "Dec", value: 890 },
+        ],
+      },
+      {
+        id: `blk-table-bg-${ts}`,
+        type: "data_table",
+        title: "Department Budget vs. Actuals",
+        columns: ["Department", "Annual Budget", "YTD Actual / Variance", "Status"],
+        rows: [
+          {
+            id: "bg-r1",
+            cells: ["Engineering & Product", "$3,800,000", "$2,790,000 (-2.1%)", "Under Budget"],
+            status: "active",
+            statusLabel: "On Budget",
+          },
+          {
+            id: "bg-r2",
+            cells: ["Sales & Marketing", "$2,900,000", "$2,140,000 (-1.4%)", "On Pacing"],
+            status: "active",
+            statusLabel: "On Budget",
+          },
+          {
+            id: "bg-r3",
+            cells: ["Finance, Legal & Ops", "$1,600,000", "$1,190,000 (+0.6%)", "Near Cap"],
+            status: "pending",
+            statusLabel: "Watch",
+          },
+          {
+            id: "bg-r4",
+            cells: ["Cloud & AI Compute", "$1,300,000", "$1,020,000 (+6.8%)", "Exceeds Plan"],
+            status: "risk",
+            statusLabel: "Over Budget",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function buildBusinessDomainPreset(
+  kind: "project_management" | "hr" | "payroll" | "marketing" | "sales"
+): ComposedPageSpec {
+  const ts = Date.now();
+
+  if (kind === "project_management") {
+    return {
+      pageId: `page-pm-portfolio-${ts}`,
+      title: "Project Management & Delivery Hub",
+      routeSlug: "project-management/portfolio",
+      archetypeLabel: "Project Management Dashboard · Delivery & Milestones",
+      ...getLayoutForAppType("project_management"),
+      blocks: [
+        {
+          id: `blk-kpi-pm-${ts}`,
+          type: "kpi_grid",
+          title: "Portfolio Delivery Metrics",
+          items: [
+            { id: "pm-k1", label: "Active Projects", value: "14", delta: "+2 this quarter", positive: true },
+            { id: "pm-k2", label: "On-Time Delivery", value: "88.5%", delta: "+4.1%", positive: true },
+            { id: "pm-k3", label: "Milestones Due (7d)", value: "6", delta: "2 at risk", positive: false },
+            { id: "pm-k4", label: "Resource Utilization", value: "82%", delta: "Optimal band", positive: true },
+          ],
+        },
+        {
+          id: `blk-kanban-pm-${ts}`,
+          type: "kanban",
+          title: "Cross-Team Delivery Board",
+          columns: [
+            {
+              id: "pm-planned",
+              label: "Planned",
+              cards: [
+                { id: "pm-c1", title: "Q1 ERP Connector Migration", tag: "Platform" },
+                { id: "pm-c2", title: "SOC2 Type II Evidence Automation", tag: "Compliance" },
+              ],
+            },
+            {
+              id: "pm-active",
+              label: "In Delivery",
+              cards: [
+                { id: "pm-c3", title: "Customer Portal Redesign (Phase 2)", tag: "Design" },
+                { id: "pm-c4", title: "EU Data Residency Rollout", tag: "Infra" },
+              ],
+            },
+            {
+              id: "pm-signoff",
+              label: "Ready for Sign-Off",
+              cards: [
+                { id: "pm-c5", title: "SSO & SCIM Provisioning GA", tag: "Identity" },
+              ],
+            },
+          ],
+        },
+        {
+          id: `blk-table-pm-${ts}`,
+          type: "data_table",
+          title: "Active Project Portfolio & Milestones",
+          columns: ["Project", "Delivery Lead", "Next Milestone / Completion", "Status"],
+          rows: [
+            {
+              id: "pm-r1",
+              cells: ["EU Data Residency Rollout", "Elena Rostova", "Jan 15 · 78% Complete", "On Track"],
+              status: "active",
+              statusLabel: "On Track",
+            },
+            {
+              id: "pm-r2",
+              cells: ["Customer Portal Redesign", "Marcus Vance", "Jan 22 · 64% Complete", "On Track"],
+              status: "active",
+              statusLabel: "On Track",
+            },
+            {
+              id: "pm-r3",
+              cells: ["ERP Connector Migration", "Priya Nair", "Feb 02 · 41% Complete", "Dependency"],
+              status: "pending",
+              statusLabel: "At Risk",
+            },
+            {
+              id: "pm-r4",
+              cells: ["Legacy Billing Sunset", "David Lind", "Dec 30 · 52% Complete", "Blocked"],
+              status: "risk",
+              statusLabel: "Delayed",
+            },
+          ],
+        },
+        {
+          id: `blk-chk-pm-${ts}`,
+          type: "checklist",
+          title: "Milestone Gate & PMO Sign-Off Checklist",
+          filter: "all",
+          items: [
+            { id: "pm-ch1", text: "Confirm Q1 resource capacity across platform squads", tag: "PMO", done: true },
+            { id: "pm-ch2", text: "Unblock Legacy Billing Sunset vendor API dependency", tag: "Risk", done: false },
+            { id: "pm-ch3", text: "Publish executive steering committee status deck", tag: "Comms", done: false },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (kind === "hr") {
+    return {
+      pageId: `page-hr-people-${ts}`,
+      title: "Human Resources & People Ops Dashboard",
+      routeSlug: "hr/people-ops",
+      archetypeLabel: "HR Dashboard · Workforce & Talent",
+      ...getLayoutForAppType("hr"),
+      blocks: [
+        {
+          id: `blk-kpi-hr-${ts}`,
+          type: "kpi_grid",
+          title: "Workforce & Talent Overview",
+          items: [
+            { id: "hr-k1", label: "Total Headcount", value: "428", delta: "+18 QoQ", positive: true },
+            { id: "hr-k2", label: "Open Requisitions", value: "19", delta: "7 in final stage", positive: true },
+            { id: "hr-k3", label: "Annualized Retention", value: "94.2%", delta: "+1.3%", positive: true },
+            { id: "hr-k4", label: "Avg Time to Hire", value: "31 days", delta: "-4 days", positive: true },
+          ],
+        },
+        {
+          id: `blk-chart-hr-${ts}`,
+          type: "chart",
+          title: "6-Month Headcount Growth",
+          subtitle: "Active full-time employees across global hubs",
+          unitPrefix: "",
+          points: [
+            { label: "Jul", value: 392 },
+            { label: "Aug", value: 398 },
+            { label: "Sep", value: 405 },
+            { label: "Oct", value: 412 },
+            { label: "Nov", value: 421 },
+            { label: "Dec", value: 428 },
+          ],
+        },
+        {
+          id: `blk-table-hr-${ts}`,
+          type: "data_table",
+          title: "Department Staffing & Hiring Pipeline",
+          columns: ["Department", "Active Headcount", "Open Roles / Offer Stage", "Status"],
+          rows: [
+            {
+              id: "hr-r1",
+              cells: ["Engineering & Product", "186", "8 Open · 3 Offers Out", "Healthy"],
+              status: "active",
+              statusLabel: "On Plan",
+            },
+            {
+              id: "hr-r2",
+              cells: ["Sales & Customer Success", "112", "6 Open · 2 Offers Out", "Hiring"],
+              status: "active",
+              statusLabel: "On Plan",
+            },
+            {
+              id: "hr-r3",
+              cells: ["Security & Compliance", "24", "3 Open · Sourcing", "Priority"],
+              status: "pending",
+              statusLabel: "Sourcing",
+            },
+            {
+              id: "hr-r4",
+              cells: ["Data & AI Research", "32", "2 Open · 54d Open", "Slow Fill"],
+              status: "risk",
+              statusLabel: "Escalated",
+            },
+          ],
+        },
+        {
+          id: `blk-callout-hr-${ts}`,
+          type: "callout",
+          tone: "info",
+          title: "Q4 Performance Calibration & Engagement Survey",
+          body: "92% of manager reviews are submitted. Final compensation calibration packets close Friday at 17:00 CET.",
+        },
+      ],
+    };
+  }
+
+  if (kind === "payroll") {
+    return {
+      pageId: `page-payroll-ops-${ts}`,
+      title: "Payroll Operations & Disbursement Dashboard",
+      routeSlug: "payroll/operations",
+      archetypeLabel: "Payroll Dashboard · Pay Runs & Tax Compliance",
+      ...getLayoutForAppType("payroll"),
+      blocks: [
+        {
+          id: `blk-callout-pr-${ts}`,
+          type: "callout",
+          tone: "warning",
+          title: "Upcoming Pay Run Cutoff: Dec 26 · 1 Bank Detail Exception",
+          body: "427 of 428 employee direct deposits validated cleanly. Resolve 1 pending IBAN verification before treasury release.",
+        },
+        {
+          id: `blk-kpi-pr-${ts}`,
+          type: "kpi_grid",
+          title: "Current Pay Period Summary",
+          items: [
+            { id: "pr-k1", label: "Gross Payroll (Period)", value: "$1.84M", delta: "+2.4% vs prior", positive: true },
+            { id: "pr-k2", label: "Net Disbursement", value: "$1.31M", delta: "Funded", positive: true },
+            { id: "pr-k3", label: "Taxes & Benefits", value: "$530K", delta: "Auto-remit", positive: true },
+            { id: "pr-k4", label: "Pay Run Accuracy", value: "99.8%", delta: "1 exception", positive: true },
+          ],
+        },
+        {
+          id: `blk-table-pr-${ts}`,
+          type: "data_table",
+          title: "Multi-Entity Pay Run Queue",
+          columns: ["Entity / Pay Cycle", "Employees", "Gross / Net Total", "Status"],
+          rows: [
+            {
+              id: "pr-r1",
+              cells: ["US Corp · Semi-Monthly", "214", "$962,000 / $684,500", "Approved"],
+              status: "active",
+              statusLabel: "Ready",
+            },
+            {
+              id: "pr-r2",
+              cells: ["NL BV · Monthly", "118", "$498,000 / $352,200", "Approved"],
+              status: "active",
+              statusLabel: "Ready",
+            },
+            {
+              id: "pr-r3",
+              cells: ["DE GmbH · Monthly", "64", "$272,000 / $189,400", "Tax Check"],
+              status: "pending",
+              statusLabel: "In Review",
+            },
+            {
+              id: "pr-r4",
+              cells: ["UK Ltd · Off-Cycle Bonus", "32", "$108,000 / $83,900", "1 IBAN Flag"],
+              status: "risk",
+              statusLabel: "Action Needed",
+            },
+          ],
+        },
+        {
+          id: `blk-chk-pr-${ts}`,
+          type: "checklist",
+          title: "Pre-Disbursement Payroll Controls Checklist",
+          filter: "all",
+          items: [
+            { id: "pr-c1", text: "Reconcile approved overtime, commissions, and PTO adjustments", tag: "Controls", done: true },
+            { id: "pr-c2", text: "Verify UK Ltd new-hire IBAN routing exception", tag: "Treasury", done: false },
+            { id: "pr-c3", text: "Obtain dual CFO + Payroll Lead release sign-off", tag: "Approval", done: false },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (kind === "marketing") {
+    return {
+      pageId: `page-mkt-campaigns-${ts}`,
+      title: "Marketing Performance & Attribution Dashboard",
+      routeSlug: "marketing/campaigns",
+      archetypeLabel: "Marketing Dashboard · Campaigns & Demand Gen",
+      ...getLayoutForAppType("marketing"),
+      blocks: [
+        {
+          id: `blk-kpi-mk-${ts}`,
+          type: "kpi_grid",
+          title: "Demand Gen & Attribution KPIs",
+          items: [
+            { id: "mk-k1", label: "Marketing Qualified Leads", value: "1,480", delta: "+19.2%", positive: true },
+            { id: "mk-k2", label: "Blended CAC", value: "$342", delta: "-8.5%", positive: true },
+            { id: "mk-k3", label: "Campaign ROAS", value: "4.6x", delta: "+0.5x", positive: true },
+            { id: "mk-k4", label: "Pipeline Influenced", value: "$3.92M", delta: "+22.4%", positive: true },
+          ],
+        },
+        {
+          id: `blk-chart-mk-${ts}`,
+          type: "chart",
+          title: "6-Month Qualified Lead Volume (MQLs)",
+          subtitle: "Multi-touch attributed MQLs across paid, organic, and events",
+          unitPrefix: "",
+          points: [
+            { label: "Jul", value: 920 },
+            { label: "Aug", value: 1040 },
+            { label: "Sep", value: 1125 },
+            { label: "Oct", value: 1260 },
+            { label: "Nov", value: 1370 },
+            { label: "Dec", value: 1480 },
+          ],
+        },
+        {
+          id: `blk-table-mk-${ts}`,
+          type: "data_table",
+          title: "Active Campaign Performance",
+          columns: ["Campaign", "Channel", "Spend / MQLs", "Status"],
+          rows: [
+            {
+              id: "mk-r1",
+              cells: ["Q4 Enterprise AI Launch", "LinkedIn ABM", "$42,000 · 385 MQLs", "5.4x ROAS"],
+              status: "active",
+              statusLabel: "Outperforming",
+            },
+            {
+              id: "mk-r2",
+              cells: ["Interactive Architecture Guides", "Organic SEO", "$11,500 · 520 MQLs", "Evergreen"],
+              status: "active",
+              statusLabel: "Scaling",
+            },
+            {
+              id: "mk-r3",
+              cells: ["EMEA CTO Roundtable Series", "Field Events", "$28,000 · 142 MQLs", "Follow-up"],
+              status: "pending",
+              statusLabel: "In Progress",
+            },
+            {
+              id: "mk-r4",
+              cells: ["Generic Competitor Keywords", "Paid Search", "$36,400 · 98 MQLs", "High CPA"],
+              status: "risk",
+              statusLabel: "Optimize",
+            },
+          ],
+        },
+        {
+          id: `blk-cards-mk-${ts}`,
+          type: "card_grid",
+          title: "Top Acquisition Channels",
+          columns: 3,
+          cards: [
+            {
+              id: "mk-c1",
+              badge: "Lowest CAC",
+              title: "Organic Search & Docs",
+              description: "Technical benchmarks and interactive sandboxes converting high-intent buyers.",
+              metric: "$118 CAC",
+              footer: "35% of MQLs",
+            },
+            {
+              id: "mk-c2",
+              badge: "Enterprise",
+              title: "LinkedIn Account-Based",
+              description: "Targeted VP Engineering & CFO campaigns across Fortune 1000 accounts.",
+              metric: "$1.8M Pipeline",
+              footer: "5.4x ROAS",
+            },
+            {
+              id: "mk-c3",
+              badge: "Retention",
+              title: "Product-Led Webinars",
+              description: "Live build workshops with 41% attendee-to-demo conversion rate.",
+              metric: "41% Demo Rate",
+              footer: "6 sessions/qtr",
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  return {
+    pageId: `page-sales-pipeline-${ts}`,
+    title: "Sales Pipeline & Revenue Attainment Dashboard",
+    routeSlug: "sales/pipeline",
+    archetypeLabel: "Sales Dashboard · Quota & Deal Pipeline",
+    ...getLayoutForAppType("sales"),
+    blocks: [
+      {
+        id: `blk-kpi-sl-${ts}`,
+        type: "kpi_grid",
+        title: "Quarter-to-Date Sales Attainment",
+        items: [
+          { id: "sl-k1", label: "Closed-Won ARR (QTD)", value: "$2.48M", delta: "+16.4% YoY", positive: true },
+          { id: "sl-k2", label: "Quota Attainment", value: "106.4%", delta: "+6.4 pts", positive: true },
+          { id: "sl-k3", label: "Weighted Pipeline", value: "$6.15M", delta: "3.2x Coverage", positive: true },
+          { id: "sl-k4", label: "Enterprise Win Rate", value: "28.4%", delta: "+2.1 pts", positive: true },
+        ],
+      },
+      {
+        id: `blk-chart-sl-${ts}`,
+        type: "chart",
+        title: "6-Month Closed-Won ARR ($K)",
+        subtitle: "New logo and expansion ARR booked by month",
+        unitPrefix: "$",
+        points: [
+          { label: "Jul", value: 640 },
+          { label: "Aug", value: 710 },
+          { label: "Sep", value: 890 },
+          { label: "Oct", value: 760 },
+          { label: "Nov", value: 840 },
+          { label: "Dec", value: 980 },
+        ],
+      },
+      {
+        id: `blk-table-sl-${ts}`,
+        type: "data_table",
+        title: "Late-Stage Enterprise Opportunities",
+        columns: ["Account", "Stage", "ACV / Close Date", "Status"],
+        rows: [
+          {
+            id: "sl-r1",
+            cells: ["Helios Financial Group", "Contract Signature", "$420,000 · Dec 28", "Commit"],
+            status: "active",
+            statusLabel: "Commit",
+          },
+          {
+            id: "sl-r2",
+            cells: ["Nordic Telecom AB", "Security Review", "$285,000 · Jan 10", "Best Case"],
+            status: "active",
+            statusLabel: "On Track",
+          },
+          {
+            id: "sl-r3",
+            cells: ["Meridian Health Systems", "Procurement Redlines", "$340,000 · Jan 18", "Legal Review"],
+            status: "pending",
+            statusLabel: "Negotiation",
+          },
+          {
+            id: "sl-r4",
+            cells: ["Vanguard Freight Corp", "Pricing Approval", "$195,000 · Dec 31", "Discount Cap"],
+            status: "risk",
+            statusLabel: "Needs Deal Desk",
+          },
+        ],
+      },
+      {
+        id: `blk-kanban-sl-${ts}`,
+        type: "kanban",
+        title: "Enterprise Deal Stage Board",
+        columns: [
+          {
+            id: "sl-qual",
+            label: "Qualified / Discovery",
+            cards: [
+              { id: "sl-c1", title: "Apex Manufacturing ($180K)", tag: "New Logo" },
+              { id: "sl-c2", title: "Kestrel Robotics Expansion ($110K)", tag: "Upsell" },
+            ],
+          },
+          {
+            id: "sl-prop",
+            label: "Proposal & Security",
+            cards: [
+              { id: "sl-c3", title: "Nordic Telecom AB ($285K)", tag: "EMEA" },
+              { id: "sl-c4", title: "Meridian Health ($340K)", tag: "Enterprise" },
+            ],
+          },
+          {
+            id: "sl-commit",
+            label: "Commit / Closing",
+            cards: [
+              { id: "sl-c5", title: "Helios Financial Group ($420K)", tag: "Commit" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
 function detectExplicitBlocks(prompt: string): DesignBlockType[] {
   const blocks: DesignBlockType[] = [];
   if (/\bhero\b|\blanding\b|\bheader\b|\btagline\b/i.test(prompt)) {
@@ -1174,8 +2223,9 @@ export function interpretDesignStudioTurn(
 
   const topic = extractDomainTopic(prompt);
   const explicit = detectExplicitBlocks(prompt);
+  const layoutOverride = detectExplicitLayoutOverride(prompt);
 
-  // Check if user is iterating/refining existing page ("add X", "remove Y", "also include...", theme/display switch)
+  // Check if user is iterating/refining existing page ("add X", "remove Y", "also include...", theme/display/layout switch)
   const isAddVerb = /^\s*(add|include|also|append|with|put)\b/i.test(prompt);
   const isRemoveVerb = /^\s*(remove|drop|hide|delete|without)\b/i.test(prompt);
   const isPureThemeEdit =
@@ -1183,7 +2233,8 @@ export function interpretDesignStudioTurn(
     explicit.length === 0 &&
     (suggestedProvider !== undefined ||
       darkSurface !== undefined ||
-      displayMode !== undefined);
+      displayMode !== undefined ||
+      layoutOverride !== undefined);
 
   if (currentSpec && (isAddVerb || isRemoveVerb || isPureThemeEdit)) {
     let nextBlocks = [...currentSpec.blocks];
@@ -1198,10 +2249,13 @@ export function interpretDesignStudioTurn(
       }
     }
 
-    const updated: ComposedPageSpec = {
-      ...currentSpec,
-      blocks: nextBlocks,
-    };
+    const updated = applyLayoutProfile(
+      {
+        ...currentSpec,
+        blocks: nextBlocks,
+      },
+      layoutOverride
+    );
     return {
       spec: updated,
       suggestedProvider,
@@ -1219,7 +2273,7 @@ export function interpretDesignStudioTurn(
     /\bintranet\b|\borganization\s+home\b|\bcompany\s+home\b/i.test(prompt) ||
     (/\blook\s*book\b/i.test(prompt) && !/\bhelp\s*desk\b|\bonboard/i.test(prompt))
   ) {
-    const spec = buildLookBookPreset("intranet");
+    const spec = applyLayoutProfile(buildLookBookPreset("intranet"), layoutOverride);
     return {
       spec,
       suggestedProvider,
@@ -1233,7 +2287,7 @@ export function interpretDesignStudioTurn(
   }
 
   if (/\bhelp\s*desk\b|\bit\s+support\b|\bticket\b|\bincident\b|\bservice\s+desk\b/i.test(prompt)) {
-    const spec = buildLookBookPreset("helpdesk");
+    const spec = applyLayoutProfile(buildLookBookPreset("helpdesk"), layoutOverride);
     return {
       spec,
       suggestedProvider,
@@ -1247,7 +2301,7 @@ export function interpretDesignStudioTurn(
   }
 
   if (/\bonboard|\bnew\s+hire\b|\bnew\s+employee\b|\bday[- ]?1\b/i.test(prompt)) {
-    const spec = buildLookBookPreset("onboarding");
+    const spec = applyLayoutProfile(buildLookBookPreset("onboarding"), layoutOverride);
     return {
       spec,
       suggestedProvider,
@@ -1260,13 +2314,196 @@ export function interpretDesignStudioTurn(
     };
   }
 
+  // Finance domain dashboard presets (ledger, reconciliations, cash flow, forecast, budget)
+  if (/\breconcil/i.test(prompt)) {
+    const spec = applyLayoutProfile(buildFinancePreset("reconciliations"), layoutOverride);
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with reconciliation KPIs, bank & sub-ledger variance queue, exception alert, and close checklist, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Finance`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (/\bcash\s*flow\b|\bliquidity\b|\btreasury\b/i.test(prompt)) {
+    const spec = applyLayoutProfile(buildFinancePreset("cash_flow"), layoutOverride);
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with liquidity KPIs, 6-month operating cash flow chart, 30-day inflows/outflows table, and reserve notice, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Finance`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (/\bforecast|\bprojection|\bfp&a\b/i.test(prompt)) {
+    const spec = applyLayoutProfile(buildFinancePreset("forecast"), layoutOverride);
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with rolling forecast KPIs, 6-month revenue trajectory, scenario cards, and department forecast vs. plan table, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Finance`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (/\bledger\b|\bgeneral\s+ledger\b|\bjournal\s+entr|\btrial\s+balance\b/i.test(prompt)) {
+    const spec = applyLayoutProfile(buildFinancePreset("ledger"), layoutOverride);
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with trial balance status, debit/credit KPIs, journal entries table, and monthly posting volume chart, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Finance`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (
+    /\bbudget/i.test(prompt) &&
+    !/\boffsite|\btravel|\butrecht|\blisbon|\bmunich|\bcompar/i.test(prompt)
+  ) {
+    const spec = applyLayoutProfile(buildFinancePreset("budget"), layoutOverride);
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with operating budget KPIs, spend cap filter, monthly spend chart, and department budget vs. actuals table, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Finance`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  // Business domain dashboard presets (Project Management, HR, Payroll, Marketing, Sales)
+  if (
+    /\bproject\s+manag|\bpmo\b|\bmilestone|\broadmap\b|\bdeliverable|\bgantt\b|\bresource\s+allocation\b/i.test(
+      prompt
+    )
+  ) {
+    const spec = applyLayoutProfile(
+      buildBusinessDomainPreset("project_management"),
+      layoutOverride
+    );
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with delivery KPIs, cross-team Kanban board, project portfolio table, and milestone gate checklist, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Project Management`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (
+    /\bpayroll\b|\bpayslip|\bpay\s+run\b|\bcompensation\b|\bwithholding\b|\bdirect\s+deposit\b|\bnet\s+pay\b/i.test(
+      prompt
+    )
+  ) {
+    const spec = applyLayoutProfile(
+      buildBusinessDomainPreset("payroll"),
+      layoutOverride
+    );
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with pay run cutoff alert, gross/net payroll KPIs, multi-entity disbursement queue, and pre-disbursement checklist, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Payroll`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (
+    /\bhuman\s+resources\b|\bhr\b|\bpeople\s+ops\b|\bheadcount\b|\brecruit|\battrition\b|\bperformance\s+review|\bpto\b|\bleave\s+balance/i.test(
+      prompt
+    )
+  ) {
+    const spec = applyLayoutProfile(
+      buildBusinessDomainPreset("hr"),
+      layoutOverride
+    );
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with workforce KPIs, 6-month headcount growth chart, department staffing table, and calibration notice, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Human Resources`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (
+    /\bmarketing\b|\bcampaign|\battribution\b|\bconversion\s+funnel\b|\bad\s+spend\b|\bmqls?\b|\bcac\b/i.test(
+      prompt
+    ) &&
+    !/\blanding\b|\bhomepage\b|\bwebsite\b/i.test(prompt)
+  ) {
+    const spec = applyLayoutProfile(
+      buildBusinessDomainPreset("marketing"),
+      layoutOverride
+    );
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with MQL/CAC/ROAS KPIs, lead growth chart, active campaigns table, and top acquisition channels, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Marketing`,
+      rejectedUnsafe: false,
+    };
+  }
+
+  if (
+    /\bsales\b|\bcrm\b|\bdeal\s+desk\b|\bquota\b|\bwin\s+rate\b|\barr\b|\bopportunit|\baccount\s+executive/i.test(
+      prompt
+    )
+  ) {
+    const spec = applyLayoutProfile(
+      buildBusinessDomainPreset("sales"),
+      layoutOverride
+    );
+    return {
+      spec,
+      suggestedProvider,
+      darkSurface,
+      displayMode,
+      assistantReply: `Generated "${spec.title}" (${spec.archetypeLabel}) with quota attainment KPIs, closed-won ARR chart, late-stage enterprise deals table, and deal stage Kanban board, backed silently by AXR + RPAS.`,
+      versionTitle: spec.title,
+      versionMeta: `${spec.blocks.length} blocks · Sales`,
+      rejectedUnsafe: false,
+    };
+  }
+
   // Otherwise compose a cohesive page from archetype + explicitly named blocks!
   let selectedTypes: DesignBlockType[] = [];
   let title = `${topic} Workspace`;
   let routeSlug = topic.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "studio";
   let archetypeLabel = "Composable Multi-Block UI";
+  let appType: AppTypeId = "custom_app";
 
   if (/\bdashboard\b|\banalytics\b|\bmetrics\b/i.test(prompt)) {
+    appType = "analytics_dashboard";
     archetypeLabel = "SaaS Analytics Dashboard";
     title = `${topic} Analytics Dashboard`;
     routeSlug = "dashboard/analytics";
@@ -1275,6 +2512,7 @@ export function interpretDesignStudioTurn(
         ? explicit
         : ["kpi_grid", "chart", "data_table"];
   } else if (/\blanding\b|\bmarketing\b|\bhomepage\b|\bwebsite\b|\bportfolio\b/i.test(prompt)) {
+    appType = "landing_page";
     archetypeLabel = "SaaS Landing Page";
     title = `${topic} Product Landing`;
     routeSlug = "landing/saas";
@@ -1283,21 +2521,25 @@ export function interpretDesignStudioTurn(
         ? explicit
         : ["hero", "card_grid", "pricing_tiers", "faq"];
   } else if (/\bsetting|\baccount|\bpreferences/i.test(prompt)) {
+    appType = "settings_console";
     archetypeLabel = "Settings & Governance Console";
     title = `${topic} Settings`;
     routeSlug = "settings/workspace";
     selectedTypes = explicit.length >= 1 ? [...new Set([...explicit, "callout" as const])] : ["form_card", "callout"];
   } else if (/\boffsite\b|\bcompar/i.test(prompt) && !/\bpricing\b/i.test(prompt)) {
+    appType = "comparison_matrix";
     archetypeLabel = "Interactive Comparison Matrix";
     title = "Team Offsite Comparison & Budget";
     routeSlug = "tools/comparison";
     selectedTypes = ["controls_bar", "card_grid"];
   } else if (/\brsvp\b|\bworkshop\b|\bevent\b/i.test(prompt)) {
+    appType = "event_rsvp";
     archetypeLabel = "Event / Workshop RSVP";
     title = "Friday Product Workshop RSVP";
     routeSlug = "events/rsvp";
     selectedTypes = ["hero", "form_card"];
   } else if (/\bpricing\b|\bcalculator\b|\broi\b/i.test(prompt)) {
+    appType = "pricing_calculator";
     archetypeLabel = "Pricing & ROI Calculator";
     title = "SaaS Team Pricing Calculator";
     routeSlug = "pricing/calculator";
@@ -1305,27 +2547,43 @@ export function interpretDesignStudioTurn(
       ? ["pricing_tiers", "faq"]
       : ["pricing_tiers"];
   } else if (/\bkanban\b|\bsprint\b|\bboard\b/i.test(prompt)) {
+    appType = "kanban_board";
     archetypeLabel = "Kanban Workflow Board";
     title = `${topic} Board`;
     routeSlug = "app/kanban";
     selectedTypes = ["kpi_grid", "kanban"];
+  } else if (/\bwizard\b|\bstepper\b|\bmulti[- ]step\b|\bstep[- ]by[- ]step\b/i.test(prompt)) {
+    appType = "guided_wizard";
+    archetypeLabel = "Guided Multi-Step Wizard";
+    title = `${topic} Guided Setup`;
+    routeSlug = "workflow/wizard";
+    selectedTypes =
+      explicit.length >= 2
+        ? explicit
+        : ["hero", "form_card", "checklist", "callout"];
   } else if (explicit.length > 0) {
+    appType = "custom_app";
     selectedTypes = Array.from(new Set(explicit));
     title = `${topic} Custom App`;
   } else {
+    appType = "task_checklist";
     archetypeLabel = "Interactive Task App";
     selectedTypes = ["checklist"];
     title = `${topic} Tracker`;
   }
 
   const blocks = selectedTypes.map((t) => makeBlock(t, topic, prompt));
-  const spec: ComposedPageSpec = {
-    pageId: `page-${Date.now()}`,
-    title,
-    routeSlug,
-    archetypeLabel,
-    blocks,
-  };
+  const spec = applyLayoutProfile(
+    {
+      pageId: `page-${Date.now()}`,
+      title,
+      routeSlug,
+      archetypeLabel,
+      ...getLayoutForAppType(appType),
+      blocks,
+    },
+    layoutOverride
+  );
 
   return {
     spec,

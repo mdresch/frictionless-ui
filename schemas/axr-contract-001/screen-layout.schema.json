@@ -48,7 +48,7 @@
     },
     "layoutMode": {
       "type": "string",
-      "enum": ["single", "sharepoint_two_third", "multi_column"]
+      "enum": ["single", "sharepoint_two_third", "multi_column", "tabbed", "wizard"]
     },
     "layoutTracks": {
       "type": "array",

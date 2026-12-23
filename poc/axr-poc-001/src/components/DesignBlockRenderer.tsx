@@ -1047,6 +1047,18 @@ const StudioBlocksBody: React.FC<{
   onUpdateBlock,
 }) => {
   const kit = useStudioKit();
+  const [activeTabIdx, setActiveTabIdx] = useState(0);
+  const [activeStepIdx, setActiveStepIdx] = useState(0);
+  const [wizardCompleted, setWizardCompleted] = useState(false);
+  const [lastPageId, setLastPageId] = useState(spec.pageId);
+
+  if (spec.pageId !== lastPageId) {
+    setLastPageId(spec.pageId);
+    setActiveTabIdx(0);
+    setActiveStepIdx(0);
+    setWizardCompleted(false);
+  }
+
   const controls = spec.blocks.find(
     (b): b is ControlsBarBlock => b.type === "controls_bar"
   );
@@ -1055,6 +1067,41 @@ const StudioBlocksBody: React.FC<{
   const isCompact320 = displayMode === "compact_320";
   const useTwoThirdGrid =
     displayMode === "fullscreen" && spec.layoutMode === "sharepoint_two_third";
+  const useTabbedLayout =
+    spec.layoutMode === "tabbed" && spec.blocks.length > 1;
+  const useWizardLayout =
+    spec.layoutMode === "wizard" && spec.blocks.length > 1;
+
+  const getBlockNavLabel = (block: DesignBlock, index: number): string => {
+    switch (block.type) {
+      case "hero":
+        return block.eyebrow ?? "Overview";
+      case "kpi_grid":
+        return block.title ?? "Key Metrics";
+      case "chart":
+        return block.title;
+      case "data_table":
+        return block.title;
+      case "card_grid":
+        return block.title ?? "Highlights";
+      case "pricing_tiers":
+        return block.title;
+      case "kanban":
+        return block.title;
+      case "form_card":
+        return block.title;
+      case "controls_bar":
+        return block.title;
+      case "checklist":
+        return block.title;
+      case "faq":
+        return block.title;
+      case "callout":
+        return block.title;
+      default:
+        return `Section ${index + 1}`;
+    }
+  };
 
   const topBlocks: DesignBlock[] = [];
   const mainBlocks: DesignBlock[] = [];
@@ -1083,6 +1130,21 @@ const StudioBlocksBody: React.FC<{
     spec.layoutMode === "multi_column" &&
     Array.isArray(spec.layoutTracks) &&
     spec.layoutTracks.length >= 2;
+
+  // In multi_column dashboards with more blocks than columns, span leading hero/callout/kpi_grid blocks full-width across the top band.
+  const multiColumnTopBandIds = new Set<string>();
+  if (useMultiColumnTracks && spec.blocks.length > spec.layoutTracks!.length) {
+    for (const blk of spec.blocks) {
+      if (blk.type === "hero" || blk.type === "callout" || blk.type === "kpi_grid") {
+        multiColumnTopBandIds.add(blk.id);
+      } else {
+        break;
+      }
+    }
+  }
+
+  const safeTabIdx = Math.min(activeTabIdx, Math.max(spec.blocks.length - 1, 0));
+  const safeStepIdx = Math.min(activeStepIdx, Math.max(spec.blocks.length - 1, 0));
 
   const renderSingleBlock = (block: DesignBlock): React.ReactNode => {
     switch (block.type) {
@@ -1307,6 +1369,174 @@ const StudioBlocksBody: React.FC<{
             </aside>
           </div>
         </>
+      ) : useTabbedLayout ? (
+        <div data-tabbed-layout="true" style={{ display: "grid", gap: 14 }}>
+          <div
+            role="tablist"
+            aria-label={`${spec.title} sections`}
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              paddingBottom: 10,
+              borderBottom: `1px solid ${palette.border}`,
+            }}
+          >
+            {spec.blocks.map((blk, idx) => {
+              const isSelected = idx === safeTabIdx;
+              const label = getBlockNavLabel(blk, idx);
+              return (
+                <button
+                  key={blk.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setActiveTabIdx(idx)}
+                  style={{
+                    padding: "7px 14px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    border: `1px solid ${isSelected ? palette.accent : palette.border}`,
+                    background: isSelected ? palette.accent : palette.subtleBg,
+                    color: isSelected ? palette.accentText : palette.textPrimary,
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <div
+            role="tabpanel"
+            aria-label={getBlockNavLabel(spec.blocks[safeTabIdx], safeTabIdx)}
+            style={{ display: "grid", minWidth: 0 }}
+          >
+            {renderAnnotatedBlock(spec.blocks[safeTabIdx])}
+          </div>
+        </div>
+      ) : useWizardLayout ? (
+        <div data-wizard-layout="true" style={{ display: "grid", gap: 16 }}>
+          <nav
+            aria-label={`${spec.title} wizard steps`}
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "center",
+              paddingBottom: 10,
+              borderBottom: `1px solid ${palette.border}`,
+            }}
+          >
+            {spec.blocks.map((blk, idx) => {
+              const isCurrent = idx === safeStepIdx;
+              const isDone = idx < safeStepIdx || wizardCompleted;
+              return (
+                <button
+                  key={blk.id}
+                  type="button"
+                  aria-current={isCurrent ? "step" : undefined}
+                  onClick={() => {
+                    setActiveStepIdx(idx);
+                    setWizardCompleted(false);
+                  }}
+                  style={{
+                    padding: "7px 14px",
+                    borderRadius: 999,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    border: `1px solid ${isCurrent ? palette.accent : palette.border}`,
+                    background: isCurrent ? palette.accent : palette.subtleBg,
+                    color: isCurrent ? palette.accentText : palette.textPrimary,
+                  }}
+                >
+                  {`${isDone && !isCurrent ? "✓" : idx + 1}. ${getBlockNavLabel(blk, idx)}`}
+                </button>
+              );
+            })}
+          </nav>
+
+          <section
+            aria-label={`Step ${safeStepIdx + 1} of ${spec.blocks.length}`}
+            style={{ display: "grid", minWidth: 0 }}
+          >
+            {renderAnnotatedBlock(spec.blocks[safeStepIdx])}
+          </section>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 10,
+              paddingTop: 10,
+              borderTop: `1px solid ${palette.border}`,
+            }}
+          >
+            <span style={{ fontSize: 12, color: palette.textMuted }}>
+              {`Step ${safeStepIdx + 1} of ${spec.blocks.length}`}
+            </span>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                type="button"
+                disabled={safeStepIdx === 0}
+                onClick={() => {
+                  setActiveStepIdx((prev) => Math.max(0, prev - 1));
+                  setWizardCompleted(false);
+                }}
+                style={{
+                  padding: "7px 14px",
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: safeStepIdx === 0 ? "not-allowed" : "pointer",
+                  opacity: safeStepIdx === 0 ? 0.5 : 1,
+                  border: `1px solid ${palette.border}`,
+                  background: palette.subtleBg,
+                  color: palette.textPrimary,
+                }}
+              >
+                Back
+              </button>
+              {safeStepIdx < spec.blocks.length - 1 ? (
+                <kit.Button
+                  variant="primary"
+                  palette={palette}
+                  onClick={() =>
+                    setActiveStepIdx((prev) =>
+                      Math.min(spec.blocks.length - 1, prev + 1)
+                    )
+                  }
+                >
+                  Next Step
+                </kit.Button>
+              ) : (
+                <kit.Button
+                  variant="primary"
+                  palette={palette}
+                  onClick={() => setWizardCompleted(true)}
+                >
+                  Complete Wizard
+                </kit.Button>
+              )}
+            </div>
+          </div>
+          {wizardCompleted && (
+            <div
+              role="status"
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: palette.darkSurface ? "#4ade80" : "#15803d",
+              }}
+            >
+              {`Completed "${spec.title}" (${spec.blocks.length} steps).`}
+            </div>
+          )}
+        </div>
       ) : useMultiColumnTracks ? (
         <div
           data-multi-column-tracks={spec.layoutTracks!.join(" ")}
@@ -1317,7 +1547,21 @@ const StudioBlocksBody: React.FC<{
             alignItems: "start",
           }}
         >
-          {spec.blocks.map(renderAnnotatedBlock)}
+          {spec.blocks.map((blk) =>
+            multiColumnTopBandIds.has(blk.id) ? (
+              <div
+                key={`${blk.id}-top-band`}
+                data-top-band="true"
+                style={{ gridColumn: "1 / -1", minWidth: 0 }}
+              >
+                {renderAnnotatedBlock(blk)}
+              </div>
+            ) : (
+              <div key={`${blk.id}-cell`} style={{ minWidth: 0 }}>
+                {renderAnnotatedBlock(blk)}
+              </div>
+            )
+          )}
         </div>
       ) : (
         spec.blocks.map(renderAnnotatedBlock)

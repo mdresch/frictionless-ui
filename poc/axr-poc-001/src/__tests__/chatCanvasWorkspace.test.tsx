@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { interpretDesignStudioTurn } from "../catalog/designBlockCatalog";
 
 describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Governance", () => {
   it("renders empty canvas with 12-block catalog, builds SaaS Analytics Dashboard, filters table, refines v2/v3, and inspects Design JSON", async () => {
@@ -758,5 +759,221 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("triggers dedicated finance dashboards for ledger, reconciliations, cash flow, forecast, and budget while preserving offsite budget comparison", async () => {
+    const ledger = interpretDesignStudioTurn("Show general ledger dashboard", null);
+    expect(ledger.spec?.routeSlug).toBe("finance/general-ledger");
+    expect(ledger.spec?.blocks.map((b) => b.type)).toEqual([
+      "callout",
+      "kpi_grid",
+      "data_table",
+      "chart",
+    ]);
+
+    const recon = interpretDesignStudioTurn("Open monthly reconciliations", null);
+    expect(recon.spec?.routeSlug).toBe("finance/reconciliations");
+    expect(recon.spec?.blocks.map((b) => b.type)).toEqual([
+      "callout",
+      "kpi_grid",
+      "data_table",
+      "checklist",
+    ]);
+
+    const cashFlow = interpretDesignStudioTurn("Build a cash flow dashboard", null);
+    expect(cashFlow.spec?.routeSlug).toBe("finance/cash-flow");
+    expect(cashFlow.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "chart",
+      "data_table",
+      "callout",
+    ]);
+
+    const forecast = interpretDesignStudioTurn("Create FY financial forecast", null);
+    expect(forecast.spec?.routeSlug).toBe("finance/forecast");
+    expect(forecast.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "chart",
+      "card_grid",
+      "data_table",
+    ]);
+
+    const budget = interpretDesignStudioTurn("Show department budget vs actuals", null);
+    expect(budget.spec?.routeSlug).toBe("finance/budget");
+    expect(budget.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "controls_bar",
+      "chart",
+      "data_table",
+    ]);
+
+    // Offsite comparison with budget slider must remain intact
+    const offsite = interpretDesignStudioTurn(
+      "Compare 3 team offsites (Utrecht, Lisbon, Munich) with budget slider and Direct Rail filter",
+      null
+    );
+    expect(offsite.spec?.routeSlug).toBe("tools/comparison");
+
+    // End-to-end render check in the live studio canvas
+    render(<App initialWorkspace="studio" />);
+    const canvas = screen.getByLabelText("Live UI Canvas");
+    const chatBox = screen.getByLabelText(/Chat Request Input/i);
+
+    fireEvent.change(chatBox, { target: { value: "Show cash flow dashboard" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send/i }));
+
+    await within(canvas).findByRole(
+      "heading",
+      { level: 1, name: /Cash Flow & Liquidity Dashboard/i },
+      { timeout: 30000 }
+    );
+    expect(within(canvas).getByText("$6.84M")).toBeInTheDocument();
+  });
+
+  it("triggers dedicated dashboards for Project Management, Human Resources, Payroll, Marketing, and Sales without breaking existing templates", () => {
+    const pm = interpretDesignStudioTurn("Build a project management dashboard", null);
+    expect(pm.spec?.routeSlug).toBe("project-management/portfolio");
+    expect(pm.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "kanban",
+      "data_table",
+      "checklist",
+    ]);
+
+    const hr = interpretDesignStudioTurn("Show human resources headcount dashboard", null);
+    expect(hr.spec?.routeSlug).toBe("hr/people-ops");
+    expect(hr.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "chart",
+      "data_table",
+      "callout",
+    ]);
+
+    const payroll = interpretDesignStudioTurn("Open payroll operations pay run", null);
+    expect(payroll.spec?.routeSlug).toBe("payroll/operations");
+    expect(payroll.spec?.blocks.map((b) => b.type)).toEqual([
+      "callout",
+      "kpi_grid",
+      "data_table",
+      "checklist",
+    ]);
+
+    const marketing = interpretDesignStudioTurn("Create marketing campaign attribution dashboard", null);
+    expect(marketing.spec?.routeSlug).toBe("marketing/campaigns");
+    expect(marketing.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "chart",
+      "data_table",
+      "card_grid",
+    ]);
+
+    const sales = interpretDesignStudioTurn("Show sales pipeline and quota attainment", null);
+    expect(sales.spec?.routeSlug).toBe("sales/pipeline");
+    expect(sales.spec?.blocks.map((b) => b.type)).toEqual([
+      "kpi_grid",
+      "chart",
+      "data_table",
+      "kanban",
+    ]);
+
+    // Existing templates must remain intact
+    expect(
+      interpretDesignStudioTurn("Build a sprint Kanban board", null).spec?.routeSlug
+    ).toBe("app/kanban");
+    expect(
+      interpretDesignStudioTurn("Build a marketing landing page", null).spec?.routeSlug
+    ).toBe("landing/saas");
+    expect(
+      interpretDesignStudioTurn("Create an Employee Onboarding hub", null).spec?.routeSlug
+    ).toBe("sharepoint/onboarding");
+  });
+
+  it("assigns per-app-type layout profiles and supports prompt-level layout overrides", () => {
+    const ledger = interpretDesignStudioTurn("Show general ledger dashboard", null);
+    expect(ledger.spec?.layoutMode).toBe("multi_column");
+    expect(ledger.spec?.layoutTracks).toEqual(["minmax(0,2fr)", "minmax(260px,1fr)"]);
+
+    const sales = interpretDesignStudioTurn("Show sales pipeline", null);
+    expect(sales.spec?.layoutMode).toBe("multi_column");
+    expect(sales.spec?.layoutTracks).toEqual(["minmax(0,3fr)", "minmax(280px,1fr)"]);
+
+    const cashFlow = interpretDesignStudioTurn("Build cash flow dashboard", null);
+    expect(cashFlow.spec?.layoutMode).toBe("multi_column");
+    expect(cashFlow.spec?.layoutTracks).toEqual(["minmax(0,1fr)", "minmax(0,1fr)"]);
+
+    const offsite = interpretDesignStudioTurn(
+      "Compare 3 team offsites (Utrecht, Lisbon, Munich) with budget slider and Direct Rail filter",
+      null
+    );
+    expect(offsite.spec?.layoutMode).toBe("multi_column");
+    expect(offsite.spec?.layoutTracks).toEqual(["minmax(260px,1fr)", "minmax(0,2fr)"]);
+
+    const landing = interpretDesignStudioTurn("Create a SaaS landing page", null);
+    expect(landing.spec?.layoutMode).toBe("single");
+    expect(landing.spec?.layoutTracks).toBeUndefined();
+
+    // Prompt-level override and iterative layout switch
+    const threeCol = interpretDesignStudioTurn("Switch to three column", sales.spec);
+    expect(threeCol.spec?.layoutMode).toBe("multi_column");
+    expect(threeCol.spec?.layoutTracks).toEqual([
+      "minmax(0,1fr)",
+      "minmax(0,1fr)",
+      "minmax(0,1fr)",
+    ]);
+
+    const singleCol = interpretDesignStudioTurn("Switch to single column", threeCol.spec);
+    expect(singleCol.spec?.layoutMode).toBe("single");
+    expect(singleCol.spec?.layoutTracks).toBeUndefined();
+
+    // Holy Grail, 4-Column, Left Sidebar, Tabbed, and Wizard layouts
+    const holyGrail = interpretDesignStudioTurn(
+      "Build a sales dashboard in holy grail layout",
+      null
+    );
+    expect(holyGrail.spec?.layoutMode).toBe("multi_column");
+    expect(holyGrail.spec?.layoutTracks).toEqual([
+      "240px",
+      "minmax(0,2fr)",
+      "280px",
+    ]);
+
+    const fourCol = interpretDesignStudioTurn(
+      "Show marketing dashboard in 4 column layout",
+      null
+    );
+    expect(fourCol.spec?.layoutMode).toBe("multi_column");
+    expect(fourCol.spec?.layoutTracks).toEqual([
+      "minmax(0,1fr)",
+      "minmax(0,1fr)",
+      "minmax(0,1fr)",
+      "minmax(0,1fr)",
+    ]);
+
+    const leftSidebar = interpretDesignStudioTurn(
+      "Show HR dashboard with left sidebar",
+      null
+    );
+    expect(leftSidebar.spec?.layoutMode).toBe("multi_column");
+    expect(leftSidebar.spec?.layoutTracks).toEqual([
+      "260px",
+      "minmax(0,1fr)",
+    ]);
+
+    const tabbed = interpretDesignStudioTurn(
+      "Build a tabbed cash flow dashboard",
+      null
+    );
+    expect(tabbed.spec?.layoutMode).toBe("tabbed");
+    expect(tabbed.spec?.layoutTracks).toBeUndefined();
+
+    const wizard = interpretDesignStudioTurn("Build a multi-step wizard", null);
+    expect(wizard.spec?.layoutMode).toBe("wizard");
+    expect(wizard.spec?.routeSlug).toBe("workflow/wizard");
+    expect(wizard.spec?.blocks.map((b) => b.type)).toEqual([
+      "hero",
+      "form_card",
+      "checklist",
+      "callout",
+    ]);
   });
 });

@@ -28,7 +28,7 @@ export interface ScreenLayout {
   title: string;
   routeSlug: string;
   archetypeLabel: string;
-  layoutMode?: "single" | "sharepoint_two_third" | "multi_column";
+  layoutMode?: "single" | "sharepoint_two_third" | "multi_column" | "tabbed" | "wizard";
   /**
    * @minItems 2
    * @maxItems 4
