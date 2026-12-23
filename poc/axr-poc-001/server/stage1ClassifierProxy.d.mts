@@ -1,4 +1,12 @@
 export declare const STAGE1_CLASSIFIER_JSON_SCHEMA: Record<string, unknown>;
+export declare const MAX_VISIBLE_UI_CONTEXT_BYTES: number;
+
+export declare function validateProxyVisibleUiContext(
+  rawCtx: unknown,
+  maxContextBytes?: number
+):
+  | { ok: true; byteLength: number }
+  | { ok: false; status: number; error: string };
 
 export interface Stage1ProxyHandle {
   url: string;

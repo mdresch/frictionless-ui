@@ -50,9 +50,11 @@ import { CAPABILITY_IDS } from "../catalog/capabilityCatalog";
 import { getValidatedManifests } from "../catalog/providerManifests";
 import { ContractValidationError } from "../contracts/jsonGuard.mjs";
 import {
+  MAX_VISIBLE_UI_CONTEXT_BYTES,
   validateScreenLayout,
   verifyOutcomeEvidenceDigest,
 } from "../contracts/validators";
+import { buildVisibleUiContext } from "../catalog/visibleUiContextBuilder";
 import {
   resumeFromContinuityHandoff,
   runAxrPipeline,
@@ -3263,6 +3265,63 @@ describe("AXR-POC-001 v0.6 Step 2: Companion Stage 1 CORS/JSON-Schema Classifier
         }),
       });
       expect(unsafeRes.status).toBe(400);
+
+      // Verify bounded 10 KB visibleUiContext gate on both /v1/stage1/classify and /v1/design/compose
+      const bounded = buildVisibleUiContext({
+        spec: composed.spec as never,
+        providerId: "fluent-ui",
+        displayMode: "fullscreen",
+      });
+      const groundedClassifyRes = await fetch(proxy.classifyUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rawPrompt: "Summarize what is in this visible table",
+          visibleUiContext: bounded.context,
+          maxContextBytes: MAX_VISIBLE_UI_CONTEXT_BYTES,
+        }),
+      });
+      expect(groundedClassifyRes.status).toBe(200);
+      const groundedClassifyJson = (await groundedClassifyRes.json()) as {
+        candidateCapabilityId: string;
+      };
+      expect(groundedClassifyJson.candidateCapabilityId).toBe("cap.audit.trail");
+
+      const oversizedContext = structuredClone(bounded.context);
+      oversizedContext.blocks[0].summaryText = "B".repeat(
+        MAX_VISIBLE_UI_CONTEXT_BYTES + 256
+      );
+      for (const targetUrl of [proxy.classifyUrl, proxy.composeUrl]) {
+        const oversizeRes = await fetch(targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rawPrompt: "Refine current view",
+            visibleUiContext: oversizedContext,
+          }),
+        });
+        expect(oversizeRes.status).toBe(413);
+        const oversizeJson = (await oversizeRes.json()) as { error: string };
+        expect(oversizeJson.error).toMatch(/without silent truncation/i);
+
+        const poisonedRes = await fetch(targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rawPrompt: "Refine current view",
+            visibleUiContext: {
+              ...bounded.context,
+              blocks: [
+                {
+                  ...bounded.context.blocks[0],
+                  activeFilters: { permissions: "admin" },
+                },
+              ],
+            },
+          }),
+        });
+        expect(poisonedRes.status).toBe(400);
+      }
     } finally {
       await proxy.close();
     }

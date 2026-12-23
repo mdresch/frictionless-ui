@@ -4,10 +4,16 @@ import {
   type NormalizedCapabilityId,
 } from "../catalog/capabilityCatalog";
 import { parseContractJson } from "../contracts/jsonGuard.mjs";
+import {
+  MAX_VISIBLE_UI_CONTEXT_BYTES,
+  validateVisibleUiContext,
+  type VisibleUiContext,
+} from "../contracts/validators";
 import type { ActionClass } from "../generated/contracts";
 
 export const DEFAULT_CLASSIFIER_TIMEOUT_MS = 1500;
 export const STAGE1_CONFIDENCE_THRESHOLD = 0.65;
+export { MAX_VISIBLE_UI_CONTEXT_BYTES };
 
 export interface ParsedStage1Intent {
   intent: {
@@ -26,6 +32,8 @@ export interface ParsedStage1Intent {
 
 export interface Stage1ClassifierContext {
   signal: AbortSignal;
+  visibleUiContext?: VisibleUiContext;
+  maxContextBytes?: number;
 }
 
 export interface Stage1IntentClassifier {
@@ -40,6 +48,7 @@ export interface Stage1ResolutionResult extends ParsedStage1Intent {
   classifierName: string;
   classifierFailed: boolean;
   timedOut: boolean;
+  visibleUiContextBytes?: number;
 }
 
 const BYPASS_PATTERNS = [
@@ -135,7 +144,8 @@ function findForbiddenClassifierKey(
  * while strictly isolating AI/NLP interpretation from RPAS authority.
  */
 export function parseProbabilisticIntent(
-  rawPrompt: string
+  rawPrompt: string,
+  visibleUiContext?: VisibleUiContext
 ): ParsedStage1Intent {
   const goal = rawPrompt.trim();
   if (!goal) {
@@ -204,6 +214,57 @@ export function parseProbabilisticIntent(
     };
   }
 
+  // Ground deictic follow-ups ("visible", "current screen", "this form/table") using validated UI summary,
+  // capped conservatively at 'read' or 'draft' (never auto-escalating authority).
+  if (
+    visibleUiContext &&
+    /\b(visible|current|screen|this\s+(?:view|table|form|card|list))\b/i.test(
+      goal
+    )
+  ) {
+    const hasInteractiveInput = visibleUiContext.blocks.some((b) =>
+      b.blockType === "form_card" ||
+      b.blockType === "controls_bar" ||
+      b.blockType === "checklist" ||
+      b.blockType === "pricing_tiers"
+    );
+    const hasReadData = visibleUiContext.blocks.some((b) =>
+      b.blockType === "data_table" ||
+      b.blockType === "kpi_grid" ||
+      b.blockType === "chart"
+    );
+    if (hasInteractiveInput && /\b(update|edit|change|fill|tweak|set)\b/i.test(goal)) {
+      return {
+        intent: {
+          intentId: "intent-grounded-visible-draft",
+          goal,
+          actionClass: "draft",
+          interpretationMode: "probabilistic",
+          interpretationConfidence: 0.82,
+        },
+        candidateCapabilityId: CAPABILITY_IDS.INTENT_INPUT_DIALOG,
+        suggestedAction: "capture_draft_intent",
+        resourceScope: `urn:fui:studio:${visibleUiContext.routeSlug}`,
+        requiresClarification: false,
+      };
+    }
+    if (hasReadData) {
+      return {
+        intent: {
+          intentId: "intent-grounded-visible-read",
+          goal,
+          actionClass: "read",
+          interpretationMode: "probabilistic",
+          interpretationConfidence: 0.86,
+        },
+        candidateCapabilityId: CAPABILITY_IDS.AUDIT_TRAIL,
+        suggestedAction: "query_audit_entries",
+        resourceScope: `urn:fui:studio:${visibleUiContext.routeSlug}`,
+        requiresClarification: false,
+      };
+    }
+  }
+
   return buildFallbackStage1(
     goal,
     "intent-ambiguous-clarification",
@@ -217,11 +278,11 @@ export function parseProbabilisticIntent(
  */
 export const RegexStage1Classifier: Stage1IntentClassifier = {
   name: "regex-stage1-fixture",
-  async classify(rawPrompt, { signal }) {
+  async classify(rawPrompt, { signal, visibleUiContext }) {
     if (signal.aborted) {
       throw signal.reason ?? new Error("Stage 1 classifier aborted");
     }
-    return parseProbabilisticIntent(rawPrompt);
+    return parseProbabilisticIntent(rawPrompt, visibleUiContext);
   },
 };
 
@@ -268,7 +329,7 @@ export function createHttpStage1Classifier(
 
   return {
     name,
-    async classify(rawPrompt, { signal }) {
+    async classify(rawPrompt, { signal, visibleUiContext, maxContextBytes }) {
       if (signal.aborted) {
         throw signal.reason ?? new Error("Stage 1 HTTP classifier aborted");
       }
@@ -289,6 +350,13 @@ export function createHttpStage1Classifier(
       }
 
       const headers = sanitizeClassifierHeaders(options.headers);
+      const boundedContext =
+        visibleUiContext !== undefined
+          ? validateVisibleUiContext(
+              visibleUiContext,
+              maxContextBytes ?? MAX_VISIBLE_UI_CONTEXT_BYTES
+            )
+          : undefined;
       const requestBody = {
         contractId: "AXR-CONTRACT-001",
         contractVersion: "0.2",
@@ -297,6 +365,12 @@ export function createHttpStage1Classifier(
         allowedCapabilityIds: Object.values(CAPABILITY_IDS),
         allowedActionClasses: Object.keys(ACTION_CLASS_RANK),
         rawPrompt,
+        ...(boundedContext !== undefined
+          ? {
+              visibleUiContext: boundedContext,
+              maxContextBytes: maxContextBytes ?? MAX_VISIBLE_UI_CONTEXT_BYTES,
+            }
+          : {}),
         ...(options.model ? { model: options.model } : {}),
       };
 
@@ -563,9 +637,13 @@ export async function resolveStage1IntentWithClassifier(input: {
   rawPrompt: string;
   classifier?: Stage1IntentClassifier;
   timeoutMs?: number;
+  visibleUiContext?: unknown;
+  maxContextBytes?: number;
 }): Promise<Stage1ResolutionResult> {
   const classifier = input.classifier ?? RegexStage1Classifier;
   const timeoutMs = input.timeoutMs ?? DEFAULT_CLASSIFIER_TIMEOUT_MS;
+  const maxContextBytes =
+    input.maxContextBytes ?? MAX_VISIBLE_UI_CONTEXT_BYTES;
   const trimmedPrompt = input.rawPrompt.trim();
 
   if (!trimmedPrompt) {
@@ -582,13 +660,47 @@ export async function resolveStage1IntentWithClassifier(input: {
     };
   }
 
+  let verifiedUiContext: VisibleUiContext | undefined;
+  let visibleUiContextBytes: number | undefined;
+  if (input.visibleUiContext !== undefined) {
+    try {
+      verifiedUiContext = validateVisibleUiContext(
+        input.visibleUiContext,
+        maxContextBytes
+      );
+      visibleUiContextBytes = new TextEncoder().encode(
+        JSON.stringify(verifiedUiContext)
+      ).length;
+    } catch (err) {
+      const reason =
+        err instanceof Error
+          ? err.message
+          : "Stage 1 visibleUiContext failed validation";
+      return {
+        ...buildFallbackStage1(
+          trimmedPrompt,
+          "intent-visible-context-rejected",
+          0,
+          `Stage 1 rejected visibleUiContext fail-closed before classification: ${reason}`
+        ),
+        classifierName: classifier.name,
+        classifierFailed: true,
+        timedOut: false,
+      };
+    }
+  }
+
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
     const rawOutput = await Promise.race([
-      classifier.classify(input.rawPrompt, { signal: controller.signal }),
+      classifier.classify(input.rawPrompt, {
+        signal: controller.signal,
+        visibleUiContext: verifiedUiContext,
+        maxContextBytes,
+      }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           timedOut = true;
@@ -611,6 +723,7 @@ export async function resolveStage1IntentWithClassifier(input: {
       classifierName: classifier.name,
       classifierFailed: rejectedByBoundary,
       timedOut: false,
+      ...(visibleUiContextBytes !== undefined ? { visibleUiContextBytes } : {}),
     };
   } catch (err) {
     const isAbort =
@@ -631,6 +744,7 @@ export async function resolveStage1IntentWithClassifier(input: {
       classifierName: classifier.name,
       classifierFailed: true,
       timedOut: isAbort,
+      ...(visibleUiContextBytes !== undefined ? { visibleUiContextBytes } : {}),
     };
   } finally {
     if (timer !== undefined) {

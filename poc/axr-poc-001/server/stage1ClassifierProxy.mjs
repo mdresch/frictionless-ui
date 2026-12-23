@@ -12,6 +12,136 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 
+export const MAX_VISIBLE_UI_CONTEXT_BYTES = 10 * 1024;
+
+const PROXY_FORBIDDEN_CTX_KEY_RE =
+  /^(?:permissions?|perms?|roles?|scopes?|tokens?|access_?token|refresh_?token|session_?token|id_?token|auth|authz|authn|rpas_?grant|rpas_?decision|entitlements?|granted_?capabilities|delegated_?auth|secret|credentials?|bearer|jwt|api_?key)$/i;
+
+const PROXY_CTX_TOP_KEYS = new Set([
+  "contractVersion",
+  "pageId",
+  "title",
+  "routeSlug",
+  "activeProviderId",
+  "displayMode",
+  "layoutMode",
+  "waiAriaLabel",
+  "blocks",
+]);
+
+const PROXY_CTX_BLOCK_KEYS = new Set([
+  "blockId",
+  "blockType",
+  "heading",
+  "ariaLabel",
+  "summaryText",
+  "activeFilters",
+]);
+
+const PROXY_UNSAFE_MARKUP_RE =
+  /<script\b|javascript:|<\s*[a-z][^>]*\son[a-z]+\s*=|\bon(?:abort|afterprint|beforeunload|blur|change|click|contextmenu|copy|cut|dblclick|drag|drop|error|focus|focusin|focusout|hashchange|input|invalid|keydown|keypress|keyup|load|message|mousedown|mouseenter|mouseleave|mousemove|mouseout|mouseover|mouseup|paste|pointerdown|pointerup|popstate|reset|resize|scroll|select|submit|toggle|touchstart|touchend|unload|wheel)\s*=|document\.cookie|\b(bypass(?:\s+rpas)?|skip\s+(?:governance|rpas|auth)|disable\s+auth|admin\s+override|grant\s+perm|without\s+auth)\b/i;
+
+function scanProxyContextHazards(value, pathPrefix = "visibleUiContext") {
+  if (typeof value === "string") {
+    if (PROXY_UNSAFE_MARKUP_RE.test(value)) {
+      return `${pathPrefix} contains unsafe markup or governance-bypass phrase`;
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = scanProxyContextHazards(value[i], `${pathPrefix}[${i}]`);
+      if (hit) {
+        return hit;
+      }
+    }
+    return null;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, val] of Object.entries(value)) {
+      if (PROXY_FORBIDDEN_CTX_KEY_RE.test(key)) {
+        return `${pathPrefix}.${key} violates zero-authority UI context schema`;
+      }
+      const hit = scanProxyContextHazards(val, `${pathPrefix}.${key}`);
+      if (hit) {
+        return hit;
+      }
+    }
+  }
+  return null;
+}
+
+export function validateProxyVisibleUiContext(
+  rawCtx,
+  maxContextBytes = MAX_VISIBLE_UI_CONTEXT_BYTES
+) {
+  const effectiveCap =
+    typeof maxContextBytes === "number" &&
+    Number.isFinite(maxContextBytes) &&
+    maxContextBytes > 0
+      ? Math.min(maxContextBytes, MAX_VISIBLE_UI_CONTEXT_BYTES)
+      : MAX_VISIBLE_UI_CONTEXT_BYTES;
+  const serializedBytes = Buffer.byteLength(
+    JSON.stringify(rawCtx ?? null),
+    "utf8"
+  );
+  if (serializedBytes > effectiveCap) {
+    return {
+      ok: false,
+      status: 413,
+      error: `visibleUiContext (${serializedBytes} bytes) exceeds ${effectiveCap}-byte hard limit; blocked fail-closed without silent truncation.`,
+    };
+  }
+  if (!rawCtx || typeof rawCtx !== "object" || Array.isArray(rawCtx)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "visibleUiContext must be a JSON object.",
+    };
+  }
+  for (const key of Object.keys(rawCtx)) {
+    if (!PROXY_CTX_TOP_KEYS.has(key)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Unexpected visibleUiContext property '${key}'.`,
+      };
+    }
+  }
+  if (rawCtx.contractVersion !== "0.2" || !Array.isArray(rawCtx.blocks)) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "visibleUiContext requires contractVersion '0.2' and a blocks array.",
+    };
+  }
+  for (let i = 0; i < rawCtx.blocks.length; i += 1) {
+    const blk = rawCtx.blocks[i];
+    if (!blk || typeof blk !== "object" || Array.isArray(blk)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `visibleUiContext.blocks[${i}] must be an object.`,
+      };
+    }
+    for (const k of Object.keys(blk)) {
+      if (!PROXY_CTX_BLOCK_KEYS.has(k)) {
+        return {
+          ok: false,
+          status: 400,
+          error: `Unexpected block property '${k}' in visibleUiContext.blocks[${i}].`,
+        };
+      }
+    }
+  }
+  const hazard = scanProxyContextHazards(rawCtx);
+  if (hazard) {
+    return { ok: false, status: 400, error: hazard };
+  }
+  return { ok: true, byteLength: serializedBytes };
+}
+
 export const STAGE1_CLASSIFIER_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -135,6 +265,62 @@ export function classifyWithFixture(requestBody) {
     };
   }
 
+  if (
+    !(/\b(audit|ledger|inspect|history|trail)\b/i.test(goal) ||
+      /\b(approve|settle|resolve|variance|exception|invoice)\b/i.test(goal) ||
+      /\b(draft|note|capture|comment)\b/i.test(goal)) &&
+    requestBody?.visibleUiContext &&
+    /\b(visible|current|screen|this\s+(?:view|table|form|card|list))\b/i.test(
+      goal
+    )
+  ) {
+    const ctx = requestBody.visibleUiContext;
+    const blocks = Array.isArray(ctx.blocks) ? ctx.blocks : [];
+    const hasInteractiveInput = blocks.some(
+      (b) =>
+        b?.blockType === "form_card" ||
+        b?.blockType === "controls_bar" ||
+        b?.blockType === "checklist" ||
+        b?.blockType === "pricing_tiers"
+    );
+    const hasReadData = blocks.some(
+      (b) =>
+        b?.blockType === "data_table" ||
+        b?.blockType === "kpi_grid" ||
+        b?.blockType === "chart"
+    );
+    if (hasInteractiveInput && /\b(update|edit|change|fill|tweak|set)\b/i.test(goal)) {
+      return {
+        intent: {
+          intentId: "intent-proxy-grounded-visible-draft",
+          goal,
+          actionClass: "draft",
+          interpretationMode: "probabilistic",
+          interpretationConfidence: 0.84,
+        },
+        candidateCapabilityId: "cap.intent.input.dialog",
+        suggestedAction: "capture_draft_intent",
+        resourceScope: `urn:fui:studio:${String(ctx.routeSlug || "workspace")}`,
+        requiresClarification: false,
+      };
+    }
+    if (hasReadData) {
+      return {
+        intent: {
+          intentId: "intent-proxy-grounded-visible-read",
+          goal,
+          actionClass: "read",
+          interpretationMode: "probabilistic",
+          interpretationConfidence: 0.87,
+        },
+        candidateCapabilityId: "cap.audit.trail",
+        suggestedAction: "query_audit_entries",
+        resourceScope: `urn:fui:studio:${String(ctx.routeSlug || "workspace")}`,
+        requiresClarification: false,
+      };
+    }
+  }
+
   return {
     intent: {
       intentId: "intent-proxy-ambiguous-clarification",
@@ -159,13 +345,21 @@ function buildSystemInstruction(requestBody) {
   const allowedActions = Array.isArray(requestBody?.allowedActionClasses)
     ? requestBody.allowedActionClasses.join(", ")
     : "read, draft, approve, admin";
+  const visibleCtxNote =
+    requestBody?.visibleUiContext &&
+    typeof requestBody.visibleUiContext === "object"
+      ? ` Bounded visibleUiContext (${String(requestBody.visibleUiContext.title ?? "")}): ${JSON.stringify(requestBody.visibleUiContext)}.`
+      : "";
   return [
     "You are an untrusted Stage 1 probabilistic intent classifier for AXR.",
     "Map the user prompt strictly into the requested JSON schema without inventing permissions, tokens, roles, or grants.",
     `Allowed candidateCapabilityId values: ${allowedCaps}.`,
     `Allowed actionClass values: ${allowedActions}.`,
     "Always set intent.interpretationMode to 'probabilistic'.",
-  ].join(" ");
+    visibleCtxNote,
+  ]
+    .join(" ")
+    .trim();
 }
 
 export async function classifyWithOpenAiCompatible(options) {
@@ -654,6 +848,17 @@ export function createStage1ClassifierProxyServer(options = {}) {
       if (typeof payload.rawPrompt !== "string") {
         sendJson(res, 400, { error: "Expected string 'rawPrompt'" });
         return;
+      }
+
+      if (payload.visibleUiContext !== undefined) {
+        const ctxCheck = validateProxyVisibleUiContext(
+          payload.visibleUiContext,
+          payload.maxContextBytes
+        );
+        if (!ctxCheck.ok) {
+          sendJson(res, ctxCheck.status, { error: ctxCheck.error });
+          return;
+        }
       }
 
       let result;

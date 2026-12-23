@@ -75,10 +75,12 @@ async function fetchDevSessionToken(
 
 export interface AppProps {
   initialWorkspace?: "studio" | "protocol-lab";
+  maxContextBytes?: number;
 }
 
 export const App: React.FC<AppProps> = ({
   initialWorkspace = "protocol-lab",
+  maxContextBytes,
 }) => {
   const [workspaceMode, setWorkspaceMode] = useState<"studio" | "protocol-lab">(
     initialWorkspace
@@ -320,7 +322,7 @@ export const App: React.FC<AppProps> = ({
             flexDirection: "column",
           }}
         >
-          <ChatCanvasWorkspace />
+          <ChatCanvasWorkspace maxContextBytes={maxContextBytes} />
         </main>
       </div>
     );

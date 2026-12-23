@@ -54,7 +54,7 @@ HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 UNSAFE_LAYOUT_STR_RE = re.compile(
-    r"<script\b|javascript:|on\w+\s*=|document\.cookie",
+    r"<script\b|javascript:|<\s*[a-z][^>]*\son[a-z]+\s*=|\bon(?:abort|afterprint|beforeunload|blur|change|click|contextmenu|copy|cut|dblclick|drag|drop|error|focus|focusin|focusout|hashchange|input|invalid|keydown|keypress|keyup|load|message|mousedown|mouseenter|mouseleave|mousemove|mouseout|mouseover|mouseup|paste|pointerdown|pointerup|popstate|reset|resize|scroll|select|submit|toggle|touchstart|touchend|unload|wheel)\s*=|document\.cookie",
     re.IGNORECASE,
 )
 

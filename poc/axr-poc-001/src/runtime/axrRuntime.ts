@@ -497,6 +497,8 @@ export interface RunAxrFromPromptInput {
   rpasClient?: RpasBoundaryClient;
   classifier?: Stage1IntentClassifier;
   classifierTimeoutMs?: number;
+  visibleUiContext?: unknown;
+  maxContextBytes?: number;
   nowIso: string;
 }
 
@@ -512,7 +514,16 @@ export async function runAxrPipelineFromPrompt(
     rawPrompt: input.rawPrompt,
     classifier: input.classifier,
     timeoutMs: input.classifierTimeoutMs,
+    visibleUiContext: input.visibleUiContext,
+    maxContextBytes: input.maxContextBytes,
   });
+  const effectiveRawContext =
+    resolved.visibleUiContextBytes !== undefined
+      ? {
+          ...input.rawContext,
+          visibleUiContextBytes: resolved.visibleUiContextBytes,
+        }
+      : input.rawContext;
   const snapshot = await runAxrPipeline({
     experienceId: input.experienceId,
     correlationId: input.correlationId,
@@ -522,7 +533,7 @@ export async function runAxrPipelineFromPrompt(
     requestedAction: resolved.suggestedAction,
     resourceScope: resolved.resourceScope,
     intent: resolved.intent,
-    rawContext: input.rawContext,
+    rawContext: effectiveRawContext,
     subject: input.subject,
     policyFixture: resolved.requiresClarification
       ? { mode: "deny" }

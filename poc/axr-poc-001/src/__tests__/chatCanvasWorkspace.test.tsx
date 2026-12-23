@@ -687,4 +687,76 @@ describe("v0-Style 12-Block Studio Chat + Live Preview + Under-the-Hood AXR Gove
     );
     expect(within(canvas).getByText("WAI-ARIA · WCAG AAA")).toBeInTheDocument();
   });
+
+  it("displays live 10 KB Visible UI Context meter and blocks sending oversized follow-up prompts fail-closed without silent truncation", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const { unmount } = render(<App initialWorkspace="studio" />);
+      const canvas = screen.getByLabelText("Live UI Canvas");
+
+      expect(
+        screen.getByLabelText("Visible UI Context Meter")
+      ).toHaveTextContent(/10 KB context cap/i);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /1\. SaaS Analytics Dashboard/i })
+      );
+      await within(canvas).findByRole(
+        "heading",
+        { level: 1, name: /Analytics Dashboard/i },
+        { timeout: 30000 }
+      );
+      expect(
+        screen.getByLabelText("Visible UI Context Meter")
+      ).toHaveTextContent(/^UI Context: \d+ \/ 10240 B$/);
+      unmount();
+
+      // Re-render with tight byte cap (180 B): active SaaS dashboard summary exceeds cap -> blocks send before fetch
+      render(<App initialWorkspace="studio" maxContextBytes={180} />);
+      const tightCanvas = screen.getByLabelText("Live UI Canvas");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /1\. SaaS Analytics Dashboard/i })
+      );
+      await within(tightCanvas).findByRole(
+        "heading",
+        { level: 1, name: /Analytics Dashboard/i },
+        { timeout: 30000 }
+      );
+      expect(
+        screen.getByLabelText("Visible UI Context Meter")
+      ).toHaveTextContent(/UI Context Over Limit \(> 180 B\) — Blocked/i);
+
+      fireEvent.click(
+        within(tightCanvas).getByRole("tab", { name: /AXR Governance/i })
+      );
+      fireEvent.change(
+        within(tightCanvas).getByLabelText("Design Proxy URL"),
+        {
+          target: { value: "http://127.0.0.1:4182/v1/design/compose" },
+        }
+      );
+
+      const chatInput = screen.getByLabelText(/Chat Request Input/i);
+      fireEvent.change(chatInput, {
+        target: { value: "Add FAQ section to current view" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Send/i }));
+
+      await waitFor(
+        () => {
+          expect(within(tightCanvas).getByRole("alert")).toHaveTextContent(
+            /Blocked at Stage 1 UI Context Boundary \(180 B cap\)/i
+          );
+          expect(
+            within(tightCanvas).getByRole("button", { name: "RPAS Blocked" })
+          ).toBeInTheDocument();
+        },
+        { timeout: 10000 }
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

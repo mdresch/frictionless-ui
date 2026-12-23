@@ -4,6 +4,7 @@ import {
   type SupportedProviderId,
 } from "../catalog/providerManifests";
 import type { ComposedPageSpec } from "../catalog/designBlockCatalog";
+import type { VisibleUiContext } from "../contracts/validators";
 import type { ContinuityHandoff } from "../generated/contracts";
 import {
   createContinuityHandoff,
@@ -36,6 +37,8 @@ export async function runStudioGovernanceCheck(params: {
   priorSnapshot?: AxrRunSnapshot | null;
   handoffReason?: ContinuityHandoff["handoffReason"];
   checkpointSequence?: number;
+  visibleUiContext?: VisibleUiContext | null;
+  visibleUiContextBytes?: number;
 }): Promise<StudioGovernanceRecord> {
   const manifests = getValidatedManifests();
   // Select a schema-matched capability for each provider manifest:
@@ -87,6 +90,12 @@ export async function runStudioGovernanceCheck(params: {
     blockTypes: params.spec
       ? params.spec.blocks.map((b) => b.type).join(",")
       : "none",
+    ...(params.visibleUiContextBytes !== undefined
+      ? { visibleUiContextBytes: params.visibleUiContextBytes }
+      : {}),
+    ...(params.visibleUiContext
+      ? { visibleUiBlockCount: params.visibleUiContext.blocks.length }
+      : {}),
   };
 
   if (params.priorSnapshot && params.handoffReason && !params.blockedUnsafe) {

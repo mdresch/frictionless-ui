@@ -17,12 +17,16 @@ import {
   loadScreenLayoutFromParsed,
   type W3cTokenOverrides,
 } from "../catalog/screenLayoutLoader";
+import { buildVisibleUiContext } from "../catalog/visibleUiContextBuilder";
 import type { ContinuityHandoff, WaiAriaMetadata } from "../generated/contracts";
 import {
   runStudioGovernanceCheck,
   type StudioGovernanceRecord,
 } from "../runtime/studioGovernance";
-import { parseContractJson } from "../contracts/validators";
+import {
+  MAX_VISIBLE_UI_CONTEXT_BYTES,
+  parseContractJson,
+} from "../contracts/validators";
 import { DesignBlockRenderer } from "./DesignBlockRenderer";
 
 interface ChatMessage {
@@ -41,6 +45,7 @@ interface ChatMessage {
 
 export interface ChatCanvasWorkspaceProps {
   designProxyUrl?: string;
+  maxContextBytes?: number;
 }
 
 const QUICK_STARTERS = [
@@ -103,10 +108,11 @@ const STUDIO_BLOCK_CATALOG: Array<{ type: DesignBlockType; label: string }> = [
 ];
 
 const UNSAFE_PROXY_CONTENT_RE =
-  /<script\b|javascript:|on\w+\s*=|document\.cookie/i;
+  /<script\b|javascript:|<\s*[a-z][^>]*\son[a-z]+\s*=|\bon(?:abort|afterprint|beforeunload|blur|change|click|contextmenu|copy|cut|dblclick|drag|drop|error|focus|focusin|focusout|hashchange|input|invalid|keydown|keypress|keyup|load|message|mousedown|mouseenter|mouseleave|mousemove|mouseout|mouseover|mouseup|paste|pointerdown|pointerup|popstate|reset|resize|scroll|select|submit|toggle|touchstart|touchend|unload|wheel)\s*=|document\.cookie/i;
 
 export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
   designProxyUrl: initialProxyUrl = "",
+  maxContextBytes = MAX_VISIBLE_UI_CONTEXT_BYTES,
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -172,6 +178,31 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
         : null,
     [activeSpec, displayMode]
   );
+
+  const visibleUiContextState = useMemo(() => {
+    if (!activeSpec) {
+      return null;
+    }
+    try {
+      const built = buildVisibleUiContext({
+        spec: activeSpec,
+        providerId,
+        displayMode,
+        waiAria: activeWaiAria,
+        maxContextBytes,
+      });
+      return { ok: true as const, ...built };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Visible UI context failed bounded schema validation.",
+        maxContextBytes,
+      };
+    }
+  }, [activeSpec, providerId, displayMode, activeWaiAria, maxContextBytes]);
 
   const exportedScreenLayoutJson = useMemo(() => {
     if (!activeSpec) {
@@ -399,6 +430,24 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
         ? (checkpointSeqRef.current += 1)
         : checkpointSeqRef.current;
 
+      let govUiContext = null;
+      let govUiContextBytes: number | undefined;
+      if (params.spec && !params.blockedUnsafe) {
+        try {
+          const built = buildVisibleUiContext({
+            spec: params.spec,
+            providerId: params.targetProvider,
+            displayMode,
+            waiAria: activeWaiAria,
+            maxContextBytes,
+          });
+          govUiContext = built.context;
+          govUiContextBytes = built.byteLength;
+        } catch {
+          govUiContext = null;
+        }
+      }
+
       const record = await runStudioGovernanceCheck({
         runSeq: seq,
         providerId: params.targetProvider,
@@ -407,6 +456,8 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
         priorSnapshot: params.priorRecord?.snapshot ?? null,
         handoffReason: params.handoffReason,
         checkpointSequence: nextCheckpoint,
+        visibleUiContext: govUiContext,
+        visibleUiContextBytes: govUiContextBytes,
       });
 
       if (govSeqRef.current === seq) {
@@ -438,6 +489,43 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
       timestamp: "Prompt",
     };
 
+    if (visibleUiContextState && !visibleUiContextState.ok) {
+      const blockMsg = `Blocked at Stage 1 UI Context Boundary (${maxContextBytes} B cap): ${visibleUiContextState.error}`;
+      versionCounterRef.current += 1;
+      const v = versionCounterRef.current;
+      setBlockedReason(blockMsg);
+      setActiveSpec(null);
+      setActiveWaiAria(null);
+      setActiveTokenOverrides(null);
+      setLayoutImportSource(null);
+      setLayoutImportError(null);
+      setActiveVersion(v);
+      setPreviewTab("preview");
+      setChatInput("");
+      setMessages((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: `a-ctx-block-${Date.now()}`,
+          sender: "assistant",
+          text: blockMsg,
+          timestamp: "Blocked",
+          versionNumber: v,
+          versionTitle: "UI Context Limit Exceeded",
+          versionMeta: `Stage 1 fail-closed (> ${maxContextBytes} B)`,
+          versionSpec: null,
+          blocked: true,
+        },
+      ]);
+      await triggerUnderTheHoodGovernance({
+        targetProvider: providerId,
+        spec: null,
+        blockedUnsafe: true,
+        priorRecord: null,
+      });
+      return;
+    }
+
     const trimmedProxy = proxyUrlInput.trim();
     let outcome = interpretDesignStudioTurn(text, activeSpec);
 
@@ -456,6 +544,12 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
           body: JSON.stringify({
             rawPrompt: text,
             currentSpec: activeSpec,
+            ...(visibleUiContextState?.ok
+              ? {
+                  visibleUiContext: visibleUiContextState.context,
+                  maxContextBytes,
+                }
+              : {}),
           }),
           signal: controller.signal,
         });
@@ -1062,12 +1156,28 @@ export const ChatCanvasWorkspace: React.FC<ChatCanvasWorkspaceProps> = ({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                gap: 8,
                 paddingTop: 6,
                 borderTop: "1px solid #f4f4f5",
               }}
             >
-              <span style={{ fontSize: 11, color: "#71717a" }}>
-                Enter to build · Refine across turns
+              <span
+                aria-label="Visible UI Context Meter"
+                style={{
+                  fontSize: 11,
+                  color:
+                    visibleUiContextState && !visibleUiContextState.ok
+                      ? "#991b1b"
+                      : "#71717a",
+                  fontWeight:
+                    visibleUiContextState && !visibleUiContextState.ok ? 600 : 400,
+                }}
+              >
+                {!visibleUiContextState
+                  ? `Enter to build · ${Math.round(maxContextBytes / 1024)} KB context cap`
+                  : visibleUiContextState.ok
+                    ? `UI Context: ${visibleUiContextState.byteLength} / ${maxContextBytes} B`
+                    : `UI Context Over Limit (> ${maxContextBytes} B) — Blocked`}
               </span>
               <button
                 type="submit"

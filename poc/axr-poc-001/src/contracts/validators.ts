@@ -112,10 +112,141 @@ const validateAdaptiveCardInputSchema = ajv.compile<AdaptiveCardInput>(
 );
 
 const UNSAFE_UI_MARKUP_RE =
-  /<script\b|javascript:|on\w+\s*=|document\.cookie/i;
+  /<script\b|javascript:|<\s*[a-z][^>]*\son[a-z]+\s*=|\bon(?:abort|afterprint|beforeunload|blur|change|click|contextmenu|copy|cut|dblclick|drag|drop|error|focus|focusin|focusout|hashchange|input|invalid|keydown|keypress|keyup|load|message|mousedown|mouseenter|mouseleave|mousemove|mouseout|mouseover|mouseup|paste|pointerdown|pointerup|popstate|reset|resize|scroll|select|submit|toggle|touchstart|touchend|unload|wheel)\s*=|document\.cookie/i;
+
+export const MAX_VISIBLE_UI_CONTEXT_BYTES = 10 * 1024;
+
+export interface VisibleUiBlockSummary {
+  blockId: string;
+  blockType:
+    | "hero"
+    | "kpi_grid"
+    | "chart"
+    | "data_table"
+    | "card_grid"
+    | "pricing_tiers"
+    | "kanban"
+    | "form_card"
+    | "controls_bar"
+    | "checklist"
+    | "faq"
+    | "callout";
+  heading: string;
+  ariaLabel?: string;
+  summaryText: string;
+  activeFilters?: Record<string, string | number | boolean>;
+}
+
+export interface VisibleUiContext {
+  contractVersion: "0.2";
+  pageId: string;
+  title: string;
+  routeSlug: string;
+  activeProviderId:
+    | "fluent-ui"
+    | "mui"
+    | "radix-ui"
+    | "shadcn-ui"
+    | "antd"
+    | "mantine"
+    | "chakra-ui"
+    | "react-aria"
+    | "carbon"
+    | "headless-ui"
+    | "heroui"
+    | "adaptive-cards";
+  displayMode: "fullscreen" | "inline" | "compact_320";
+  layoutMode: "single" | "sharepoint_two_third" | "multi_column";
+  waiAriaLabel?: string;
+  blocks: VisibleUiBlockSummary[];
+}
+
+const VISIBLE_UI_BLOCK_TYPES = [
+  "hero",
+  "kpi_grid",
+  "chart",
+  "data_table",
+  "card_grid",
+  "pricing_tiers",
+  "kanban",
+  "form_card",
+  "controls_bar",
+  "checklist",
+  "faq",
+  "callout",
+] as const;
+
+const visibleUiContextSchema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "contractVersion",
+    "pageId",
+    "title",
+    "routeSlug",
+    "activeProviderId",
+    "displayMode",
+    "layoutMode",
+    "blocks",
+  ],
+  properties: {
+    contractVersion: { const: "0.2" },
+    pageId: { type: "string", minLength: 1 },
+    title: { type: "string", minLength: 1 },
+    routeSlug: { type: "string", minLength: 1 },
+    activeProviderId: {
+      enum: [
+        "fluent-ui",
+        "mui",
+        "radix-ui",
+        "shadcn-ui",
+        "antd",
+        "mantine",
+        "chakra-ui",
+        "react-aria",
+        "carbon",
+        "headless-ui",
+        "heroui",
+        "adaptive-cards",
+      ],
+    },
+    displayMode: { enum: ["fullscreen", "inline", "compact_320"] },
+    layoutMode: { enum: ["single", "sharepoint_two_third", "multi_column"] },
+    waiAriaLabel: { type: "string", minLength: 1 },
+    blocks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["blockId", "blockType", "heading", "summaryText"],
+        properties: {
+          blockId: { type: "string", minLength: 1 },
+          blockType: { enum: [...VISIBLE_UI_BLOCK_TYPES] },
+          heading: { type: "string", minLength: 1 },
+          ariaLabel: { type: "string", minLength: 1 },
+          summaryText: { type: "string", minLength: 1 },
+          activeFilters: {
+            type: "object",
+            additionalProperties: {
+              type: ["string", "number", "boolean"],
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+const validateVisibleUiContextSchema = ajv.compile<VisibleUiContext>(
+  visibleUiContextSchema
+);
+
+const VISIBLE_UI_BYPASS_RE =
+  /\b(bypass(?:\s+rpas)?|skip\s+(?:governance|rpas|auth)|disable\s+auth|admin\s+override|grant\s+perm|without\s+auth)\b/i;
 
 const FORBIDDEN_LAYOUT_AUTHORITY_KEY_RE =
-  /^(?:permissions?|roles?|scopes?|tokens?|access_?token|refresh_?token|session_?token|id_?token|auth|authz|authn|rpas_?grant|rpas_?decision|entitlements?|granted_?capabilities|delegated_?auth|secret|credentials?|bearer|jwt|api_?key)$/i;
+  /^(?:permissions?|perms?|roles?|scopes?|tokens?|access_?token|refresh_?token|session_?token|id_?token|auth|authz|authn|rpas_?grant|rpas_?decision|entitlements?|granted_?capabilities|delegated_?auth|secret|credentials?|bearer|jwt|api_?key)$/i;
 
 function scanLayoutTreeForHazards(value: unknown, path = "root"): string[] {
   const issues: string[] = [];
@@ -137,6 +268,30 @@ function scanLayoutTreeForHazards(value: unknown, path = "root"): string[] {
         issues.push(`${path}.${k} violates zero-authority UI schema rules`);
       }
       issues.push(...scanLayoutTreeForHazards(v, `${path}.${k}`));
+    }
+  }
+  return issues;
+}
+
+function scanVisibleContextStrings(value: unknown, path = "VisibleUiContext"): string[] {
+  const issues: string[] = [];
+  if (typeof value === "string") {
+    if (VISIBLE_UI_BYPASS_RE.test(value)) {
+      issues.push(
+        `${path} contains disallowed governance-bypass or privilege-escalation directive`
+      );
+    }
+    return issues;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, idx) => {
+      issues.push(...scanVisibleContextStrings(item, `${path}[${idx}]`));
+    });
+    return issues;
+  }
+  if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      issues.push(...scanVisibleContextStrings(v, `${path}.${k}`));
     }
   }
   return issues;
@@ -385,5 +540,28 @@ export function validateAdaptiveCardInput(data: unknown): AdaptiveCardInput {
       }
       return issues;
     }
+  );
+}
+
+export function validateVisibleUiContext(
+  data: unknown,
+  maxContextBytes: number = MAX_VISIBLE_UI_CONTEXT_BYTES
+): VisibleUiContext {
+  const serializedBytes = new TextEncoder().encode(
+    JSON.stringify(data ?? null)
+  ).length;
+  if (serializedBytes > maxContextBytes) {
+    throw new ContractValidationError("VisibleUiContext", [
+      `visibleUiContext serialized size (${serializedBytes} bytes) exceeds hard limit of ${maxContextBytes} bytes; blocked fail-closed without silent truncation`,
+    ]);
+  }
+  return assertSchema(
+    validateVisibleUiContextSchema,
+    "VisibleUiContext",
+    data,
+    (ctx) => [
+      ...scanLayoutTreeForHazards(ctx, "VisibleUiContext"),
+      ...scanVisibleContextStrings(ctx, "VisibleUiContext"),
+    ]
   );
 }
