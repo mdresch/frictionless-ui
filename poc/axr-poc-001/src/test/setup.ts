@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+
+// Vitest 4 + jsdom 28 render the studio slower on shared CI CPUs;
+// align waitFor with the 30s timeouts already used by findBy* queries.
+configure({ asyncUtilTimeout: 30000 });
 import { afterEach } from "vitest";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
