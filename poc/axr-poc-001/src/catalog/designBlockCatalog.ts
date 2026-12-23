@@ -239,7 +239,7 @@ function makeBlock(
   prompt: string
 ): DesignBlock {
   const lower = prompt.toLowerCase();
-  const isCrypto = /\bcrypto|\bwallet|\btoken|\bportfolio|\bfinance/i.test(lower);
+  const isFinance = /\bportfolio|\bfinance/i.test(lower);
   const isCommerce = /\bshop|\bstore|\border|\be-?commerce|\bcoffee|\bretail/i.test(
     lower
   );
@@ -285,7 +285,7 @@ function makeBlock(
         id: `blk-kpi-${Date.now()}`,
         type: "kpi_grid",
         title: `${topic} Key Metrics`,
-        items: isCrypto
+        items: isFinance
           ? [
               {
                 id: "k1",
@@ -303,15 +303,15 @@ function makeBlock(
               },
               {
                 id: "k3",
-                label: "Staked Yield APY",
-                value: "4.85%",
+                label: "Forecast Accuracy",
+                value: "96.2%",
                 delta: "+0.3%",
                 positive: true,
               },
               {
                 id: "k4",
-                label: "Gas Spend (30d)",
-                value: "$142",
+                label: "Close Cycle (days)",
+                value: "3.2",
                 delta: "-18.0%",
                 positive: true,
               },
@@ -352,11 +352,11 @@ function makeBlock(
       return {
         id: `blk-chart-${Date.now()}`,
         type: "chart",
-        title: isCrypto
+        title: isFinance
           ? "6-Month Portfolio Trajectory"
           : `${topic} Monthly Revenue Growth`,
         subtitle: "Interactive hover values across recent periods",
-        unitPrefix: isCrypto || !isOffsite ? "$" : "€",
+        unitPrefix: isFinance || !isOffsite ? "$" : "€",
         points: [
           { label: "Jul", value: 44 },
           { label: "Aug", value: 52 },
@@ -371,37 +371,37 @@ function makeBlock(
       return {
         id: `blk-table-${Date.now()}`,
         type: "data_table",
-        title: isCrypto
+        title: isFinance
           ? "Recent Ledger Activity"
           : isCommerce
             ? "Recent Customer Orders"
             : "Active Customers & Workspaces",
-        columns: isCrypto
-          ? ["Asset", "Network", "Allocation", "Status"]
+        columns: isFinance
+          ? ["Account", "Entity", "Allocation", "Status"]
           : ["Workspace", "Plan", "Seats / Spend", "Status"],
-        rows: isCrypto
+        rows: isFinance
           ? [
               {
                 id: "r1",
-                cells: ["ETH Staked", "Ethereum", "$64,400", "Verified"],
+                cells: ["Operating Cash", "NL Entity", "$64,400", "Verified"],
                 status: "active",
                 statusLabel: "Settled",
               },
               {
                 id: "r2",
-                cells: ["USDC Reserve", "Base L2", "$42,100", "Liquid"],
+                cells: ["Reserve Account", "DE Entity", "$42,100", "Liquid"],
                 status: "active",
                 statusLabel: "Active",
               },
               {
                 id: "r3",
-                cells: ["SOL Vault", "Solana", "$28,920", "Rebalancing"],
+                cells: ["Capital Projects", "UK Entity", "$28,920", "Rebalancing"],
                 status: "pending",
                 statusLabel: "Pending",
               },
               {
                 id: "r4",
-                cells: ["Bridge Transfer", "Arbitrum", "$13,500", "Review"],
+                cells: ["Intercompany Transfer", "Group Treasury", "$13,500", "Review"],
                 status: "risk",
                 statusLabel: "Watch",
               },
@@ -1266,7 +1266,7 @@ export function interpretDesignStudioTurn(
   let routeSlug = topic.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "studio";
   let archetypeLabel = "Composable Multi-Block UI";
 
-  if (/\bdashboard\b|\banalytics\b|\bmetrics\b|\bcrypto\b/i.test(prompt)) {
+  if (/\bdashboard\b|\banalytics\b|\bmetrics\b/i.test(prompt)) {
     archetypeLabel = "SaaS Analytics Dashboard";
     title = `${topic} Analytics Dashboard`;
     routeSlug = "dashboard/analytics";
